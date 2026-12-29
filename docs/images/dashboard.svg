@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 650" width="1080" height="650">
+  <defs>
+    <style>
+      .sans { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1080" height="650" rx="12" fill="#15120d"/>
+
+  <!-- Header -->
+  <rect x="28" y="24" width="40" height="40" rx="9" fill="#cf7b3c"/>
+  <text x="48" y="51" text-anchor="middle" class="sans" font-size="19" font-weight="800" fill="#1a1208">E</text>
+  <text x="82" y="42" class="sans" font-size="19" font-weight="700" fill="#ece4d6">Eagle Console</text>
+  <text x="82" y="61" class="mono" font-size="13" fill="#998d78">eagle3 · 192.168.1.50 · v0.4.2</text>
+
+  <!-- Live badge + Logout -->
+  <circle cx="816" cy="44" r="4.5" fill="#74b26a"/>
+  <circle cx="816" cy="44" r="9" fill="#74b26a" fill-opacity="0.22"/>
+  <text x="832" y="48" class="mono" font-size="12.5" fill="#998d78">Ch 15 · 0x1234</text>
+  <rect x="976" y="30" width="76" height="28" rx="8" fill="#272118" stroke="#3a3121"/>
+  <text x="1014" y="48" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#ece4d6">Logout</text>
+
+  <!-- Tabs bar -->
+  <line x1="28" y1="118" x2="1052" y2="118" stroke="#3a3121" stroke-width="1"/>
+  <text x="64" y="106" text-anchor="middle" class="sans" font-size="15" font-weight="600" fill="#ece4d6">Meter</text>
+  <rect x="28" y="116" width="72" height="2.5" fill="#cf7b3c"/>
+  <text x="148" y="106" text-anchor="middle" class="sans" font-size="15" font-weight="600" fill="#998d78">System</text>
+  <text x="242" y="106" text-anchor="middle" class="sans" font-size="15" font-weight="600" fill="#998d78">Network</text>
+  <text x="364" y="106" text-anchor="middle" class="sans" font-size="15" font-weight="600" fill="#998d78">Home Assistant</text>
+  <text x="482" y="106" text-anchor="middle" class="sans" font-size="15" font-weight="600" fill="#998d78">Security</text>
+
+  <!-- Row 1: 3 Stat Cards -->
+  <!-- Card 1: Instantaneous Demand -->
+  <rect x="28" y="136" width="332" height="128" rx="14" fill="#1e1a13" stroke="#3a3121"/>
+  <text x="46" y="162" class="sans" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#998d78">INSTANTANEOUS DEMAND</text>
+  <text x="46" y="210" class="mono" font-size="36" font-weight="700" fill="#74b26a">-640 <tspan font-size="15" font-weight="500" fill="#998d78">W</tspan></text>
+  <text x="46" y="238" class="sans" font-size="12" letter-spacing="0.9" fill="#998d78">EXPORTING TO GRID</text>
+
+  <!-- Card 2: Energy Imported -->
+  <rect x="374" y="136" width="332" height="128" rx="14" fill="#1e1a13" stroke="#3a3121"/>
+  <text x="392" y="162" class="sans" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#998d78">ENERGY IMPORTED</text>
+  <text x="392" y="208" class="mono" font-size="28" font-weight="700" fill="#ece4d6">12485.320 <tspan font-size="14" font-weight="500" fill="#998d78">kWh</tspan></text>
+  <text x="392" y="238" class="sans" font-size="12" letter-spacing="0.9" fill="#998d78">CURRENT SUMMATION DELIVERED</text>
+
+  <!-- Card 3: Energy Exported -->
+  <rect x="720" y="136" width="332" height="128" rx="14" fill="#1e1a13" stroke="#3a3121"/>
+  <text x="738" y="162" class="sans" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#998d78">ENERGY EXPORTED</text>
+  <text x="738" y="208" class="mono" font-size="28" font-weight="700" fill="#ece4d6">8412.190 <tspan font-size="14" font-weight="500" fill="#998d78">kWh</tspan></text>
+  <text x="738" y="238" class="sans" font-size="12" letter-spacing="0.9" fill="#998d78">CURRENT SUMMATION RECEIVED</text>
+
+  <!-- Row 2: 2 Detail Cards -->
+  <!-- Left Card: Zigbee Smart Energy Link -->
+  <rect x="28" y="278" width="505" height="316" rx="14" fill="#1e1a13" stroke="#3a3121"/>
+  <text x="46" y="306" class="sans" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#998d78">ZIGBEE SMART ENERGY LINK</text>
+
+  <circle cx="70" cy="348" r="23" fill="none" stroke="#74b26a" stroke-width="3"/>
+  <text x="70" y="355" text-anchor="middle" class="sans" font-size="20" font-weight="700" fill="#74b26a">✓</text>
+  <text x="108" y="344" class="sans" font-size="18" font-weight="700" fill="#ece4d6">Meter Connected</text>
+  <text x="108" y="364" class="mono" font-size="12.5" fill="#998d78">EZSP v8 (6.10.3.0) · Ch 15 · PAN 0x1234</text>
+
+  <!-- KV Rows Left -->
+  <text x="46" y="408" class="sans" font-size="14" fill="#998d78">Meter MAC</text>
+  <text x="515" y="408" text-anchor="end" class="mono" font-size="14" fill="#ece4d6">0x0013500000000001</text>
+  <line x1="46" y1="422" x2="515" y2="422" stroke="#3a3121"/>
+
+  <text x="46" y="448" class="sans" font-size="14" fill="#998d78">NCP EUI64</text>
+  <text x="515" y="448" text-anchor="end" class="mono" font-size="14" fill="#ece4d6">0x0011223344556677</text>
+  <line x1="46" y1="462" x2="515" y2="462" stroke="#3a3121"/>
+
+  <text x="46" y="488" class="sans" font-size="14" fill="#998d78">Signal (LQI / RSSI)</text>
+  <text x="515" y="488" text-anchor="end" class="mono" font-size="14" fill="#ece4d6">188 / -54 dBm</text>
+  <line x1="46" y1="502" x2="515" y2="502" stroke="#3a3121"/>
+
+  <text x="46" y="528" class="sans" font-size="14" fill="#998d78">Last Poll</text>
+  <text x="515" y="528" text-anchor="end" class="mono" font-size="14" fill="#ece4d6">12:00:08 PM</text>
+
+  <!-- Right Card: Front-Panel Indicators -->
+  <rect x="547" y="278" width="505" height="316" rx="14" fill="#1e1a13" stroke="#3a3121"/>
+  <text x="565" y="306" class="sans" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#998d78">FRONT-PANEL INDICATORS</text>
+
+  <text x="565" y="346" class="sans" font-size="14" fill="#998d78">Power LED</text>
+  <circle cx="998" cy="341" r="4.5" fill="#74b26a"/>
+  <text x="1034" y="346" text-anchor="end" class="mono" font-size="13" fill="#ece4d6">ON</text>
+  <line x1="565" y1="360" x2="1034" y2="360" stroke="#3a3121"/>
+
+  <text x="565" y="388" class="sans" font-size="14" fill="#998d78">Network LED (LAN/Wi-Fi)</text>
+  <circle cx="998" cy="383" r="4.5" fill="#74b26a"/>
+  <text x="1034" y="388" text-anchor="end" class="mono" font-size="13" fill="#ece4d6">ON</text>
+  <line x1="565" y1="402" x2="1034" y2="402" stroke="#3a3121"/>
+
+  <text x="565" y="430" class="sans" font-size="14" fill="#998d78">Zigbee Meter LED (Red)</text>
+  <circle cx="998" cy="425" r="4.5" fill="#74b26a"/>
+  <text x="1034" y="430" text-anchor="end" class="mono" font-size="13" fill="#ece4d6">ON</text>
+  <line x1="565" y1="444" x2="1034" y2="444" stroke="#3a3121"/>
+
+  <text x="565" y="472" class="sans" font-size="14" fill="#998d78">LED Mode</text>
+  <text x="1034" y="472" text-anchor="end" class="mono" font-size="14" fill="#ece4d6">Auto</text>
+
+  <!-- Stealth Mode button -->
+  <rect x="565" y="502" width="184" height="36" rx="8" fill="#272118" stroke="#3a3121"/>
+  <text x="657" y="525" text-anchor="middle" class="sans" font-size="13.5" font-weight="600" fill="#ece4d6">Stealth Mode (All Off)</text>
+
+  <!-- Footer -->
+  <text x="540" y="628" text-anchor="middle" class="mono" font-size="12" fill="#998d78">Eagle Console · OpenWrt Clean OS · Zero Cloud</text>
+</svg>

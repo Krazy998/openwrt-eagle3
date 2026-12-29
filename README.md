@@ -7,6 +7,8 @@ A **100% open-source, cloudless, internetless** OpenWrt `25.12.7` firmware and s
 
 **Purpose & Scope:** This project exists for one job only — **local, offline-capable Zigbee Smart Energy (SEP 1.x) power metering** to Home Assistant (MQTT Auto-Discovery + backwards-compatible local XML API). **No cloud call-home, no remote access, no OpenVPN, no OTA auto-updaters, no proprietary daemons.**
 
+![Eagle Console Dashboard](docs/images/dashboard.svg)
+
 ---
 
 ## Supported Hardware (Exact Model)
