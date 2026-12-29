@@ -422,11 +422,11 @@ func (s *Server) handlePostManager(w http.ResponseWriter, r *http.Request) {
 
 	case strings.Contains(body, "device_query"):
 		var vars strings.Builder
-		if snap.Meter.HasDemand {
+		if snap.Meter.HasFormatting && snap.Meter.HasDemand {
 			fmt.Fprintf(&vars, `<Variable><Name>zigbee:InstantaneousDemand</Name><Value>%.3f</Value><Units>kW</Units></Variable>`,
 				float64(snap.Meter.DemandWatts)/1000.0)
 		}
-		if snap.Meter.HasSummation {
+		if snap.Meter.HasFormatting && snap.Meter.HasSummation {
 			fmt.Fprintf(&vars, `<Variable><Name>zigbee:CurrentSummationDelivered</Name><Value>%.3f</Value><Units>kWh</Units></Variable>`+
 				`<Variable><Name>zigbee:CurrentSummationReceived</Name><Value>%.3f</Value><Units>kWh</Units></Variable>`,
 				snap.Meter.DeliveredKWh, snap.Meter.ReceivedKWh)
@@ -435,10 +435,18 @@ func (s *Server) handlePostManager(w http.ResponseWriter, r *http.Request) {
 			snap.MeterMAC, connStatus, vars.String())
 
 	case strings.Contains(body, "get_instantaneous_demand"):
+		if !snap.Meter.HasFormatting || !snap.Meter.HasDemand {
+			http.Error(w, "meter demand not ready", http.StatusServiceUnavailable)
+			return
+		}
 		fmt.Fprintf(w, `<InstantaneousDemand><DeviceMacId>%s</DeviceMacId><MeterMacId>%s</MeterMacId><TimeStamp>0x%08x</TimeStamp><Demand>0x%06x</Demand><Multiplier>0x%08x</Multiplier><Divisor>0x%08x</Divisor><DigitsRight>0x03</DigitsRight><DigitsLeft>0x06</DigitsLeft><SuppressLeadingZero>Y</SuppressLeadingZero></InstantaneousDemand>`,
 			snap.DeviceMAC, snap.MeterMAC, zbNow, uint32(snap.Meter.RawDemand)&0xFFFFFF, mult, div)
 
 	case strings.Contains(body, "get_current_summation"):
+		if !snap.Meter.HasFormatting || !snap.Meter.HasSummation {
+			http.Error(w, "meter summation not ready", http.StatusServiceUnavailable)
+			return
+		}
 		fmt.Fprintf(w, `<CurrentSummationDelivered><DeviceMacId>%s</DeviceMacId><MeterMacId>%s</MeterMacId><TimeStamp>0x%08x</TimeStamp><SummationDelivered>0x%012x</SummationDelivered><SummationReceived>0x%012x</SummationReceived><Multiplier>0x%08x</Multiplier><Divisor>0x%08x</Divisor><DigitsRight>0x03</DigitsRight><DigitsLeft>0x06</DigitsLeft><SuppressLeadingZero>Y</SuppressLeadingZero></CurrentSummationDelivered>`,
 			snap.DeviceMAC, snap.MeterMAC, zbNow, snap.Meter.RawSummationDelivered, snap.Meter.RawSummationReceived, mult, div)
 

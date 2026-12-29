@@ -102,12 +102,19 @@ func TestAuthForcedPasswordChangeAndLegacyXML(t *testing.T) {
 		t.Fatalf("legacy post_manager failed: code=%d body=%s", rr.Code, rr.Body.String())
 	}
 
-	// 8. When HasSummation == false, device_query must NOT emit 0.000 kWh summation values
+	// 8. When HasSummation/HasDemand/HasFormatting == false, all XML endpoints must refuse false zeros
 	emptySrv := NewServer(nil, func() Snapshot { return Snapshot{MeterMAC: "0x1", NCPReady: true} }, nil, nil, nil)
 	rr = httptest.NewRecorder()
 	emptySrv.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/cgi-bin/post_manager", strings.NewReader(`<Command><Name>device_query</Name></Command>`)))
 	if rr.Code != 200 || strings.Contains(rr.Body.String(), "CurrentSummationDelivered") || strings.Contains(rr.Body.String(), "InstantaneousDemand") {
 		t.Fatalf("expected unpopulated meter variables to be omitted, got: %s", rr.Body.String())
+	}
+	for _, cmd := range []string{"get_instantaneous_demand", "get_current_summation"} {
+		rr = httptest.NewRecorder()
+		emptySrv.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/cgi-bin/post_manager", strings.NewReader(`<Command><Name>`+cmd+`</Name></Command>`)))
+		if rr.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 for unpopulated %s, got %d: %s", cmd, rr.Code, rr.Body.String())
+		}
 	}
 }
 
