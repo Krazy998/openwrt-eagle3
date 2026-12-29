@@ -202,4 +202,6 @@ ssh root@<your-eagle3-ip> "logread | tail -n 20"
 
 ## License & Disclaimer
 
-Released under the [MIT License](LICENSE). This is an independent, community open-source project and is not affiliated with or endorsed by Rainforest Automation. Flashing custom firmware is done at your own risk — always back up your flash first.
+`eagle3-bridge`, build scripts, and documentation are released under the [GNU General Public License v3.0 (GPLv3)](LICENSE). OpenWrt device tree and target integration files under `openwrt-target/` are licensed under **GPL-2.0-only** to match upstream Linux/OpenWrt.
+
+This is an independent, community open-source project and is not affiliated with or endorsed by Rainforest Automation. Flashing custom firmware is done at your own risk — always back up your flash first.
