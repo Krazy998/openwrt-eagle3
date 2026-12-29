@@ -6,7 +6,7 @@ Only the latest release branch of this firmware and `eagle3-bridge` receives sec
 
 | Version | Supported |
 |---|---|
-| OpenWrt `25.12.x` / `eagle3-bridge` `0.6.x` (latest) | Yes |
+| OpenWrt `25.12.x` / `eagle3-bridge` `0.7.x` (latest) | Yes |
 | Older builds | No |
 
 ---
