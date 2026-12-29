@@ -162,8 +162,8 @@ Use this when upgrading to a new `.bin` release (OpenWrt kernel/OS updates + new
    grep -qxF '/etc/eagle3-bridge.json' /etc/sysupgrade.conf || echo '/etc/eagle3-bridge.json' >> /etc/sysupgrade.conf
    sysupgrade -v /tmp/fw.bin
    ```
-   - Adding `/etc/eagle3-bridge.json` to `/etc/sysupgrade.conf` ensures your Web Console password, MQTT config, and LED preferences are preserved alongside your SSH keys (`/etc/dropbear/authorized_keys`).
-   - Your SSH session will disconnect as the device flashes `mtd3` and reboots (~60–90 seconds). Do not unplug power during flashing.
+   - On `v0.4.3+`, `/lib/upgrade/keep.d/eagle3-bridge` preserves `/etc/eagle3-bridge.json` automatically; the `sysupgrade.conf` line above is only needed when upgrading from `v0.4.2`.
+   - Your SSH session will disconnect as the device flashes `mtd3`, formats the JFFS2 overlay, and reboots (**~3–4 minutes**). Do not unplug power during flashing.
    - To perform a clean OS settings reset instead (resets Web Console login to `admin` / `eagle3`, DHCP, etc. — still preserves Zigbee meter pairing), pass `-n`:
      ```bash
      sysupgrade -n -v /tmp/fw.bin

@@ -24,7 +24,7 @@ import (
 	"eagle3-bridge/internal/zcl"
 )
 
-const version = "0.4.2"
+const version = "0.4.3"
 
 type Config struct {
 	SerialDevice     string             `json:"serial_device"`
