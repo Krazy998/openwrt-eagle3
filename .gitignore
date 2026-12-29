@@ -1,0 +1,32 @@
+# Raw flash dumps, backups, vendor extracts, private notes, and secrets (NEVER commit)
+backups/
+private-notes/
+vendor/
+rainforest/
+extract/
+squashfs-root/
+*.mtd
+*.bin
+*.img
+*.dtb
+*.db
+*.sqlite
+*.key
+*.pem
+*.crt
+*.tar.gz
+*.tar.xz
+*.zip
+*.sha256
+authorized_keys
+eagle3-bridge.json
+!openwrt-target/files/etc/eagle3-bridge.json
+
+# Build outputs & OpenWrt/Buildroot working trees
+build/
+dist/
+openwrt/
+buildroot/
+*.o
+*.elf
+*.log

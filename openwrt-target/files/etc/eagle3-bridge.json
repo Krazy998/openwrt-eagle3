@@ -1,0 +1,19 @@
+{
+  "serial_device": "/dev/ttyS1",
+  "baud_rate": 115200,
+  "xon_xoff": true,
+  "http_listen": ":80",
+  "demand_poll_sec": 8,
+  "summation_poll_sec": 60,
+  "format_poll_sec": 120,
+  "system_poll_sec": 30,
+  "mqtt": {
+    "broker": "",
+    "use_tls": false,
+    "username": "",
+    "password": "",
+    "client_id": "eagle3-bridge",
+    "base_topic": "eagle3",
+    "keepalive_s": 60
+  }
+}

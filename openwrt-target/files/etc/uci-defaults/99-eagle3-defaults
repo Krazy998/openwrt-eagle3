@@ -1,0 +1,32 @@
+#!/bin/sh
+# First-boot UCI defaults for EAGLE-3 Clean OS
+
+chmod 755 /etc
+chmod 700 /etc/dropbear
+[ -f /etc/dropbear/authorized_keys ] && chmod 600 /etc/dropbear/authorized_keys
+
+uci -q batch <<'EOF'
+set system.@system[0].hostname='eagle3'
+set system.@system[0].zonename='UTC'
+set system.@system[0].timezone='UTC'
+
+delete system.ntp.server
+add_list system.ntp.server='0.pool.ntp.org'
+add_list system.ntp.server='1.pool.ntp.org'
+
+set network.lan.proto='dhcp'
+delete network.lan.ipaddr
+delete network.lan.netmask
+
+set wireless.radio0.disabled='1'
+set wireless.default_radio0.disabled='1'
+set wireless.default_radio0.mode='sta'
+
+set dropbear.@dropbear[0].PasswordAuth='off'
+set dropbear.@dropbear[0].RootPasswordAuth='off'
+EOF
+uci commit
+
+/etc/init.d/wpad disable
+/etc/init.d/eagle3-bridge enable
+exit 0

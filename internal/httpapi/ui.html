@@ -1,0 +1,540 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Eagle Console</title>
+<style>
+  :root{
+    --bg:#15120d; --panel:#1e1a13; --panel2:#272118; --line:#3a3121;
+    --txt:#ece4d6; --dim:#998d78; --accent:#cf7b3c; --accent2:#a85f28;
+    --warn:#e6b84a; --bad:#cf5b4a; --good:#74b26a;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:var(--sans);
+    font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1040px;margin:0 auto;padding:16px}
+  header{display:flex;align-items:center;gap:14px;padding:16px 0 10px;flex-wrap:wrap}
+  .logo{width:40px;height:40px;border-radius:9px;flex:0 0 auto;background:var(--accent);
+    display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;color:#1a1208}
+  .htxt h1{margin:0;font-size:19px;letter-spacing:.3px}
+  .htxt .sub{color:var(--dim);font-size:13px;font-family:var(--mono)}
+  .live{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--dim);
+    font-size:12.5px;font-family:var(--mono)}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--good);
+    box-shadow:0 0 0 0 rgba(116,178,106,.6);animation:pulse 2.6s infinite}
+  .dot.off{background:var(--bad);animation:none}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(116,178,106,.45)}70%{box-shadow:0 0 0 7px rgba(116,178,106,0)}100%{box-shadow:0 0 0 0 rgba(116,178,106,0)}}
+  nav{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0 18px;border-bottom:1px solid var(--line)}
+  nav button{background:none;border:0;color:var(--dim);font:inherit;font-weight:600;
+    padding:10px 16px;cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+  nav button:hover{color:var(--txt)}
+  nav button.on{color:var(--txt);border-bottom-color:var(--accent)}
+  .grid{display:grid;gap:14px}
+  .g4{grid-template-columns:repeat(4,1fr)}
+  .g3{grid-template-columns:repeat(3,1fr)}
+  .g2{grid-template-columns:repeat(2,1fr)}
+  @media(max-width:820px){.g4,.g3{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:540px){.g4,.g3,.g2{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .card h3{margin:0 0 12px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);font-weight:700}
+  .stat .big{font-family:var(--mono);font-size:28px;font-weight:700;line-height:1.15}
+  .stat .unit{color:var(--dim);font-size:14px;font-weight:500}
+  .stat .lbl{color:var(--dim);font-size:12px;letter-spacing:.08em;text-transform:uppercase;margin-top:4px}
+  .demand{font-family:var(--mono);font-size:36px;font-weight:700;line-height:1.1}
+  .demand.neg{color:var(--good)}
+  .bar{height:8px;border-radius:6px;background:var(--panel2);overflow:hidden;margin-top:8px}
+  .bar > i{display:block;height:100%;background:var(--accent)}
+  .bar.warn > i{background:var(--warn)}
+  .bar.bad > i{background:var(--bad)}
+  .row{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px;gap:12px}
+  .row:last-child{border-bottom:0}
+  .row .k{color:var(--dim)}
+  .row .v{font-family:var(--mono);text-align:right;word-break:break-all}
+  .pill{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:13px}
+  .pill .d{width:9px;height:9px;border-radius:50%}
+  .d.up{background:var(--good)} .d.down{background:var(--bad)} .d.warn{background:var(--warn)}
+  .big-status{display:flex;align-items:center;gap:14px;margin-bottom:12px}
+  .big-status .ring{width:48px;height:48px;border-radius:50%;flex:0 0 auto;border:3px solid var(--good);
+    display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:var(--good)}
+  .big-status.off .ring{border-color:var(--bad);color:var(--bad)}
+  .big-status .t{font-size:18px;font-weight:700}
+  .big-status .s{color:var(--dim);font-family:var(--mono);font-size:12.5px}
+  label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px;text-transform:uppercase;letter-spacing:.06em}
+  input,select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--txt);
+    font:inherit;font-size:13.5px;border-radius:8px;padding:8px 10px;font-family:var(--mono)}
+  textarea{min-height:110px;resize:vertical}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)}
+  .btn{background:var(--accent);border:1px solid var(--accent);color:#1a1208;font:inherit;font-size:13.5px;
+    font-weight:700;border-radius:8px;padding:8px 14px;cursor:pointer}
+  .btn:hover{filter:brightness(1.08)}
+  .btn.sec{background:var(--panel2);border-color:var(--line);color:var(--txt);font-weight:600}
+  .btn.sec:hover{border-color:var(--accent)}
+  .btn.good{background:var(--good);border-color:var(--good);color:#111}
+  .btn.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+  .ctl{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+  .chip{background:var(--panel2);border:1px solid var(--line);color:var(--dim);font:inherit;
+    font-size:12px;font-family:var(--mono);border-radius:999px;padding:5px 11px;cursor:pointer}
+  .chip:hover{color:var(--txt);border-color:var(--accent)}
+  .msg{font-family:var(--mono);font-size:12.5px;color:var(--good);margin-top:8px;min-height:18px}
+  .msg.err{color:var(--bad)}
+  .pre{font-family:var(--mono);font-size:12px;color:var(--dim);background:var(--panel2);
+    border:1px solid var(--line);border-radius:10px;padding:10px;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin-top:10px}
+  .auth-wrap{max-width:420px;margin:70px auto;padding:16px}
+  .hint{font-size:12.5px;color:var(--dim);margin-top:8px}
+  footer{color:var(--dim);font-size:12px;text-align:center;padding:24px 0 12px;font-family:var(--mono)}
+  .hide{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="auth-screen" class="auth-wrap hide">
+  <div class="card">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+      <div class="logo">E</div>
+      <div><div style="font-size:18px;font-weight:700">Eagle Console</div><div class="hint" style="margin:0">OpenWrt Clean OS · Local Admin</div></div>
+    </div>
+    <form onsubmit="doLogin(event)">
+      <label>Username</label><input id="l-user" value="admin" autocomplete="username">
+      <label>Password</label><input id="l-pass" type="password" autocomplete="current-password" placeholder="Default first boot: eagle3">
+      <div class="ctl"><button class="btn" type="submit" style="width:100%">Sign In</button></div>
+      <div class="msg err" id="l-err"></div>
+    </form>
+  </div>
+</div>
+
+<div id="pw-screen" class="auth-wrap hide">
+  <div class="card">
+    <h3 style="color:var(--warn)">First-Boot Security Required</h3>
+    <p style="margin:0 0 12px;font-size:14px">You are signed in with the default password. Set a new Admin password (min 8 characters) before configuring the device.</p>
+    <form onsubmit="doForcePw(event)">
+      <label>Current Password</label><input id="fp-cur" type="password" value="eagle3">
+      <label>New Password</label><input id="fp-new" type="password" minlength="8" required>
+      <label>Confirm New Password</label><input id="fp-cfm" type="password" minlength="8" required>
+      <div class="ctl"><button class="btn" type="submit" style="width:100%">Set Password &amp; Unlock</button></div>
+      <div class="msg err" id="fp-err"></div>
+    </form>
+  </div>
+</div>
+
+<div id="app" class="wrap hide">
+  <header>
+    <div class="logo">E</div>
+    <div class="htxt">
+      <h1>Eagle Console</h1>
+      <div class="sub" id="hdr-sub">—</div>
+    </div>
+    <div class="live">
+      <span class="dot" id="livedot"></span>
+      <span id="livetxt">connecting…</span>
+      <button class="btn sec" style="padding:5px 10px;font-size:12px" onclick="doLogout()">Logout</button>
+    </div>
+  </header>
+
+  <nav id="tabs">
+    <button data-t="meter" class="on" onclick="setTab('meter')">Meter</button>
+    <button data-t="sys" onclick="setTab('sys')">System</button>
+    <button data-t="net" onclick="setTab('net')">Network</button>
+    <button data-t="ha" onclick="setTab('ha')">Home Assistant</button>
+    <button data-t="sec" onclick="setTab('sec')">Security</button>
+  </nav>
+
+  <div id="view"></div>
+  <footer id="foot">Eagle Console · OpenWrt Clean OS · Zero Cloud</footer>
+</div>
+
+<script>
+let TAB = "meter", SNAP = null, CFG = null, SSH_KEYS = "", API_OUT = "";
+
+const esc = s => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+const escA = s => esc(s).replace(/"/g,"&quot;");
+const fmtUp = s => { const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60); return `${d}d ${h}h ${m}m`; };
+const fmtMB = b => (b/1048576).toFixed(1) + " MB";
+
+async function checkAuth() {
+  const r = await fetch("/api/auth/me");
+  const me = await r.json();
+  document.getElementById("auth-screen").classList.add("hide");
+  document.getElementById("pw-screen").classList.add("hide");
+  document.getElementById("app").classList.add("hide");
+  if (!me.authenticated) {
+    document.getElementById("auth-screen").classList.remove("hide");
+    return false;
+  }
+  if (me.must_change_password) {
+    document.getElementById("pw-screen").classList.remove("hide");
+    return false;
+  }
+  document.getElementById("app").classList.remove("hide");
+  return true;
+}
+
+async function doLogin(e) {
+  e.preventDefault();
+  const el = document.getElementById("l-err"); el.textContent = "";
+  const r = await fetch("/api/auth/login", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({username:document.getElementById("l-user").value, password:document.getElementById("l-pass").value})
+  });
+  if (!r.ok) { el.textContent = await r.text(); return; }
+  document.getElementById("l-pass").value = "";
+  if (await checkAuth()) bootApp();
+}
+
+async function doForcePw(e) {
+  e.preventDefault();
+  const el = document.getElementById("fp-err"); el.textContent = "";
+  const np = document.getElementById("fp-new").value;
+  if (np !== document.getElementById("fp-cfm").value) { el.textContent = "Passwords do not match"; return; }
+  const r = await fetch("/api/auth/password", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({current_password:document.getElementById("fp-cur").value, new_password:np})
+  });
+  if (!r.ok) { el.textContent = await r.text(); return; }
+  if (await checkAuth()) bootApp();
+}
+
+async function doLogout() {
+  await fetch("/api/auth/logout", {method:"POST"});
+  checkAuth();
+}
+
+function setTab(t) {
+  TAB = t;
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+  render();
+}
+
+async function refreshStatus() {
+  try {
+    const r = await fetch("/api/status");
+    if (r.status === 401) { checkAuth(); return; }
+    SNAP = await r.json();
+    const s = SNAP.system || {};
+    document.getElementById("hdr-sub").textContent = `${s.hostname || "eagle3"} · ${s.ip_address || "—"} · v${SNAP.version || ""}`;
+    document.getElementById("livedot").classList.toggle("off", !SNAP.ncp_ready);
+    document.getElementById("livetxt").textContent = SNAP.ncp_ready ? `Ch ${SNAP.channel} · ${SNAP.pan_id}` : "NCP connecting…";
+    if (TAB === "meter" || TAB === "sys") render();
+  } catch(e) {}
+}
+
+async function loadAllConfig() {
+  const [rc, rs] = await Promise.all([fetch("/api/config"), fetch("/api/ssh-keys")]);
+  if (rc.ok) CFG = await rc.json();
+  if (rs.ok) SSH_KEYS = (await rs.json()).keys || "";
+}
+
+function render() {
+  const v = document.getElementById("view");
+  if (!SNAP) { v.innerHTML = `<div class="card">Loading…</div>`; return; }
+  const m = SNAP.meter || {}, s = SNAP.system || {}, leds = s.leds || {};
+
+  if (TAB === "meter") {
+    const hasTs = m.last_update && !String(m.last_update).startsWith("0001-");
+    const age = hasTs ? Math.round((Date.now() - new Date(m.last_update).getTime())/1000) : 9999;
+    const zbOk = SNAP.ncp_ready && age < 90;
+    const neg = (m.demand_watts || 0) < 0;
+    v.innerHTML = `
+      <div class="grid g3" style="margin-bottom:14px">
+        <div class="card stat">
+          <h3>Instantaneous Demand</h3>
+          <div class="demand ${neg?'neg':''}">${m.demand_watts ?? 0} <span class="unit">W</span></div>
+          <div class="lbl">${neg ? "Exporting to Grid" : "Importing from Grid"}</div>
+        </div>
+        <div class="card stat">
+          <h3>Energy Imported</h3>
+          <div class="big">${(m.delivered_kwh||0).toFixed(3)} <span class="unit">kWh</span></div>
+          <div class="lbl">Current Summation Delivered</div>
+        </div>
+        <div class="card stat">
+          <h3>Energy Exported</h3>
+          <div class="big">${(m.received_kwh||0).toFixed(3)} <span class="unit">kWh</span></div>
+          <div class="lbl">Current Summation Received</div>
+        </div>
+      </div>
+      <div class="grid g2">
+        <div class="card">
+          <h3>Zigbee Smart Energy Link</h3>
+          <div class="big-status ${zbOk?'':'off'}">
+            <div class="ring">${zbOk ? "✓" : "!"}</div>
+            <div>
+              <div class="t">${zbOk ? "Meter Connected" : "Waiting for Meter"}</div>
+              <div class="s">EZSP v${SNAP.ezsp_version} (${esc(SNAP.stack_version)}) · Ch ${SNAP.channel} · PAN ${esc(SNAP.pan_id)}</div>
+            </div>
+          </div>
+          <div class="row"><span class="k">Meter MAC</span><span class="v">${esc(SNAP.meter_mac)}</span></div>
+          <div class="row"><span class="k">NCP EUI64</span><span class="v">${esc(SNAP.device_mac)}</span></div>
+          <div class="row"><span class="k">Signal (LQI / RSSI)</span><span class="v">${m.lqi ?? 0} / ${m.rssi ?? 0} dBm</span></div>
+          <div class="row"><span class="k">Last Poll</span><span class="v">${hasTs ? new Date(m.last_update).toLocaleTimeString() : "—"}</span></div>
+        </div>
+        <div class="card">
+          <h3>Front-Panel Indicators</h3>
+          <div class="row"><span class="k">Power LED</span><span class="pill"><span class="d ${leds.pwrled?'up':'down'}"></span>${leds.pwrled?'ON':'OFF'}</span></div>
+          <div class="row"><span class="k">Network LED (LAN/Wi-Fi)</span><span class="pill"><span class="d ${leds.errled?'up':'down'}"></span>${leds.errled?'ON':'OFF'}</span></div>
+          <div class="row"><span class="k">Zigbee Meter LED (Red)</span><span class="pill"><span class="d ${leds.zigbee?'up':'down'}"></span>${leds.zigbee?'ON':'OFF'}</span></div>
+          <div class="row"><span class="k">LED Mode</span><span class="v">${SNAP.stealth_led ? "Stealth (All Off)" : "Auto"}</span></div>
+          <div class="ctl">
+            <button class="btn sec" onclick="setStealth(${!SNAP.stealth_led})">${SNAP.stealth_led ? "Restore Auto LEDs" : "Stealth Mode (All Off)"}</button>
+          </div>
+        </div>
+      </div>`;
+  } else if (TAB === "sys") {
+    const ramPct = s.mem_used_pct || 0;
+    const ovFree = s.overlay_free_bytes || 0;
+    v.innerHTML = `
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="card stat"><h3>CPU Usage</h3><div class="big">${(s.cpu_percent||0).toFixed(1)}<span class="unit">%</span></div><div class="bar"><i style="width:${Math.min(100,s.cpu_percent||0)}%"></i></div></div>
+        <div class="card stat"><h3>RAM Used</h3><div class="big">${ramPct.toFixed(1)}<span class="unit">%</span></div><div class="bar ${ramPct>85?'bad':ramPct>70?'warn':''}"><i style="width:${Math.min(100,ramPct)}%"></i></div><div class="lbl">${Math.round((s.mem_avail_kb||0)/1024)} MB avail</div></div>
+        <div class="card stat"><h3>Overlay Free</h3><div class="big">${fmtMB(ovFree)}</div><div class="lbl">JFFS2 Flash</div></div>
+        <div class="card stat"><h3>Uptime</h3><div class="big" style="font-size:22px">${fmtUp(s.uptime_sec||0)}</div><div class="lbl">Load ${(s.load_1m||0).toFixed(2)}</div></div>
+      </div>
+      <div class="grid g2">
+        <div class="card">
+          <h3>Device Details</h3>
+          <div class="row"><span class="k">Hostname</span><span class="v">${esc(s.hostname)}</span></div>
+          <div class="row"><span class="k">IP Address</span><span class="v">${esc(s.ip_address)}</span></div>
+          <div class="row"><span class="k">Bridge Version</span><span class="v">v${esc(SNAP.version)}</span></div>
+          <div class="row"><span class="k">MQTT Broker</span><span class="v">${esc(SNAP.mqtt_broker || "Not configured")}</span></div>
+          <div class="ctl">
+            <button class="btn sec" onclick="doRestart()">Restart Bridge</button>
+            <button class="btn danger" onclick="doReboot()">Reboot Device</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Manual LED Controls</h3>
+          <div class="hint" style="margin-top:0">LEDs automatically track Power, Network (isolated-LAN safe), and Zigbee meter state unless Stealth Mode is active.</div>
+          <div class="ctl">
+            <button class="btn ${SNAP.stealth_led?'sec':'good'}" onclick="setStealth(false)">Auto Mode</button>
+            <button class="btn ${SNAP.stealth_led?'good':'sec'}" onclick="setStealth(true)">Stealth (All Off)</button>
+          </div>
+          <div class="ctl">
+            <button class="btn sec" onclick="toggleLed('pwrled')">Toggle Power</button>
+            <button class="btn sec" onclick="toggleLed('errled')">Toggle Network</button>
+            <button class="btn sec" onclick="toggleLed('zigbee')">Toggle Zigbee</button>
+          </div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:14px;border-color:var(--bad)">
+        <h3 style="color:var(--bad)">Danger Zone — Unpair Zigbee Smart Meter</h3>
+        <p style="margin:0 0 10px;font-size:13.5px;color:var(--txt)">
+          <strong>Warning:</strong> This permanently tells the Ember Zigbee NCP to <strong>leave the smart meter network and erase its link keys</strong>.
+          You will lose all meter readings until your electricity utility/retailer re-enables Smart Energy pairing on your meter. Only use this if you are moving this EAGLE-3 to a different smart meter.
+        </p>
+        <label>Type <code>RESET</code> to unlock unpair</label>
+        <div class="ctl" style="margin-top:4px">
+          <input id="zb-reset-in" placeholder="Type RESET" style="max-width:220px">
+          <button class="btn danger" onclick="doUnpair()">Unpair Zigbee Meter</button>
+        </div>
+        <div class="msg" id="zb-reset-msg"></div>
+      </div>`;
+  } else if (TAB === "net") {
+    const n = (CFG && CFG.network) || {};
+    const isStatic = n.proto === "static";
+    v.innerHTML = `
+      <div class="grid g2">
+        <div class="card">
+          <h3>Ethernet LAN &amp; System</h3>
+          <label>Hostname</label><input id="n-host" value="${escA(n.hostname||'eagle3')}">
+          <label>LAN Mode</label>
+          <select id="n-proto" onchange="document.getElementById('n-st').classList.toggle('hide',this.value!=='static')">
+            <option value="dhcp" ${!isStatic?'selected':''}>DHCP (Automatic)</option>
+            <option value="static" ${isStatic?'selected':''}>Static IP</option>
+          </select>
+          <div id="n-st" class="${isStatic?'':'hide'}">
+            <label>IP Address</label><input id="n-ip" value="${escA(n.ipaddr||'')}" placeholder="192.168.1.50">
+            <label>Netmask</label><input id="n-mask" value="${escA(n.netmask||'255.255.255.0')}">
+            <label>Gateway</label><input id="n-gw" value="${escA(n.gateway||'')}" placeholder="192.168.1.1">
+          </div>
+          <label>DNS Servers (space-separated)</label><input id="n-dns" value="${escA(n.dns||'')}" placeholder="192.168.1.1">
+          <label>NTP Servers (space-separated)</label><input id="n-ntp" value="${escA(n.ntp_servers||'')}" placeholder="0.pool.ntp.org 1.pool.ntp.org">
+          <div class="ctl"><button class="btn" onclick="saveNet()">Save &amp; Apply Network</button></div>
+          <div class="msg" id="n-msg"></div>
+        </div>
+        <div class="card">
+          <h3>Wi-Fi Radio (2.4 GHz)</h3>
+          <label>Wi-Fi State</label>
+          <select id="n-wifi">
+            <option value="true" ${n.wifi_disabled!==false?'selected':''}>Disabled (Ethernet Only)</option>
+            <option value="false" ${n.wifi_disabled===false?'selected':''}>Enabled (Wi-Fi Client)</option>
+          </select>
+          <label>SSID</label><input id="n-ssid" value="${escA(n.wifi_ssid||'')}">
+          <label>WPA2 Password (leave blank to keep)</label><input id="n-wkey" type="password">
+          <div class="ctl"><button class="btn" onclick="saveNet()">Save Wi-Fi Settings</button></div>
+          <div class="hint">Wi-Fi is disabled by default to save RAM and RF noise when using Ethernet.</div>
+        </div>
+      </div>`;
+  } else if (TAB === "ha") {
+    const mq = (CFG && CFG.mqtt) || {};
+    const la = (CFG && CFG.legacy_api) || {};
+    v.innerHTML = `
+      <div class="grid g2">
+        <div class="card">
+          <h3>Home Assistant MQTT Auto-Discovery</h3>
+          <div class="row"><span class="k">MQTT Status</span><span class="pill"><span class="d ${SNAP.mqtt_connected?'up':(SNAP.mqtt_broker?'down':'warn')}"></span>${SNAP.mqtt_connected?'Connected':(SNAP.mqtt_broker?'Disconnected':'Not configured')}</span></div>
+          ${SNAP.mqtt_error ? `<div class="msg err" style="margin:6px 0 8px">${esc(SNAP.mqtt_error)}</div>` : ''}
+          <label>Broker (host or host:port)</label><input id="m-broker" value="${escA(mq.broker||'')}" placeholder="192.168.1.10 (auto-adds 1883/8883)">
+          <label>Transport</label>
+          <select id="m-tls">
+            <option value="false" ${!mq.use_tls?'selected':''}>Plain TCP (1883)</option>
+            <option value="true" ${mq.use_tls?'selected':''}>TLS (8883)</option>
+          </select>
+          <label>TLS Certificate Verification</label>
+          <select id="m-insec">
+            <option value="false" ${!mq.tls_insecure_skip_verify?'selected':''}>Strict (Verify CA &amp; Hostname)</option>
+            <option value="true" ${mq.tls_insecure_skip_verify?'selected':''}>Skip Verification (Self-Signed / LAN IP)</option>
+          </select>
+          <label>Username</label><input id="m-user" value="${escA(mq.username||'')}">
+          <label>Password (leave blank to keep)</label><input id="m-pass" type="password">
+          <label>Base Topic</label><input id="m-topic" value="${escA(mq.base_topic||'eagle3')}">
+          <label>Publish Meter Power/Energy Entities via MQTT</label>
+          <select id="m-meter">
+            <option value="false" ${!mq.disable_meter_entities?'selected':''}>Enabled (Meter + Device Diagnostics)</option>
+            <option value="true" ${mq.disable_meter_entities?'selected':''}>Disabled (Device Diagnostics &amp; Controls Only)</option>
+          </select>
+          <div class="ctl"><button class="btn" onclick="saveMqtt()">Save &amp; Reconnect MQTT</button></div>
+          <div class="msg" id="m-msg"></div>
+          <div class="hint">Applies immediately without rebooting or interrupting Zigbee meter polling.</div>
+        </div>
+        <div class="card">
+          <h3>Backwards-Compatible HA XML API</h3>
+          <div class="hint" style="margin-top:0">Serves <code>POST /cgi-bin/post_manager</code> for Home Assistant's built-in <code>rainforest_eagle</code> integration. Leave credentials blank to allow unauthenticated LAN polling, or set matching Basic Auth credentials.</div>
+          <label>Legacy API Username (optional)</label><input id="la-user" value="${escA(la.user||'')}" placeholder="Optional (e.g. Cloud ID)">
+          <label>Legacy API Password (leave blank to keep)</label><input id="la-pass" type="password" placeholder="Optional (e.g. Install Code)">
+          <div class="ctl"><button class="btn" onclick="saveLegacy()">Save Legacy API Auth</button></div>
+          <div class="msg" id="la-msg"></div>
+          <h3 style="margin-top:18px">Test /cgi-bin/post_manager</h3>
+          <div class="chips">
+            <button class="chip" onclick="testXml('device_list')">device_list</button>
+            <button class="chip" onclick="testXml('device_query')">device_query</button>
+            <button class="chip" onclick="testXml('get_instantaneous_demand')">instant_demand</button>
+            <button class="chip" onclick="testXml('get_current_summation')">summation</button>
+          </div>
+          <div class="pre" id="xml-out">${esc(API_OUT || "Click a command above to test live XML output.")}</div>
+        </div>
+      </div>`;
+  } else if (TAB === "sec") {
+    v.innerHTML = `
+      <div class="grid g2">
+        <div class="card">
+          <h3>Change Admin Password</h3>
+          <label>Current Password</label><input id="p-cur" type="password">
+          <label>New Password (min 8 chars)</label><input id="p-new" type="password">
+          <label>Confirm New Password</label><input id="p-cfm" type="password">
+          <div class="ctl"><button class="btn" onclick="changePw()">Update Password</button></div>
+          <div class="msg" id="p-msg"></div>
+        </div>
+        <div class="card">
+          <h3>SSH Public Keys (/etc/dropbear/authorized_keys)</h3>
+          <div class="hint" style="margin-top:0">Paste one OpenSSH public key per line (<code>ssh-ed25519</code>, <code>ssh-rsa</code>, <code>ecdsa-sha2-*</code>). Password SSH login is disabled by default.</div>
+          <textarea id="s-keys" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... user@host">${esc(SSH_KEYS)}</textarea>
+          <div class="ctl"><button class="btn" onclick="saveKeys()">Save SSH Keys</button></div>
+          <div class="msg" id="s-msg"></div>
+        </div>
+      </div>`;
+  }
+}
+
+async function setStealth(st) {
+  await fetch("/api/led", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({stealth:st})});
+  refreshStatus();
+}
+async function toggleLed(name) {
+  const cur = !!(SNAP && SNAP.system && SNAP.system.leds && SNAP.system.leds[name]);
+  await fetch("/api/led", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name, on:!cur})});
+  refreshStatus();
+}
+async function saveNet() {
+  const el = document.getElementById("n-msg"); el.className="msg"; el.textContent="Applying…";
+  const body = {network:{
+    hostname:document.getElementById("n-host").value,
+    proto:document.getElementById("n-proto").value,
+    ipaddr:document.getElementById("n-ip").value,
+    netmask:document.getElementById("n-mask").value,
+    gateway:document.getElementById("n-gw").value,
+    dns:document.getElementById("n-dns").value,
+    ntp_servers:document.getElementById("n-ntp").value,
+    wifi_disabled:document.getElementById("n-wifi").value==="true",
+    wifi_ssid:document.getElementById("n-ssid").value,
+    wifi_key:document.getElementById("n-wkey").value
+  }};
+  const r = await fetch("/api/config", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  if (r.ok) { el.textContent="Saved & reloading network/NTP!"; await loadAllConfig(); }
+  else { el.className="msg err"; el.textContent=await r.text(); }
+}
+async function saveMqtt() {
+  const el = document.getElementById("m-msg"); el.className="msg"; el.textContent="Saving…";
+  const body = {mqtt:{
+    broker:document.getElementById("m-broker").value,
+    use_tls:document.getElementById("m-tls").value==="true",
+    tls_insecure_skip_verify:document.getElementById("m-insec").value==="true",
+    disable_meter_entities:document.getElementById("m-meter").value==="true",
+    username:document.getElementById("m-user").value,
+    password:document.getElementById("m-pass").value,
+    base_topic:document.getElementById("m-topic").value
+  }};
+  const r = await fetch("/api/config", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  if (r.ok) { el.textContent="MQTT saved & reconnecting live!"; await loadAllConfig(); setTimeout(refreshStatus, 1500); }
+  else { el.className="msg err"; el.textContent=await r.text(); }
+}
+async function saveLegacy() {
+  const el = document.getElementById("la-msg"); el.className="msg"; el.textContent="Saving…";
+  const body = {legacy_api:{user:document.getElementById("la-user").value, pass:document.getElementById("la-pass").value}};
+  const r = await fetch("/api/config", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  if (r.ok) { el.textContent="Legacy API auth saved!"; await loadAllConfig(); }
+  else { el.className="msg err"; el.textContent=await r.text(); }
+}
+async function testXml(cmd) {
+  const r = await fetch("/cgi-bin/post_manager", {method:"POST", body:`<Command><Name>${cmd}</Name></Command>`});
+  API_OUT = await r.text();
+  const el = document.getElementById("xml-out"); if (el) el.textContent = API_OUT;
+}
+async function changePw() {
+  const el = document.getElementById("p-msg"); el.className="msg"; el.textContent="";
+  const np = document.getElementById("p-new").value;
+  if (np !== document.getElementById("p-cfm").value) { el.className="msg err"; el.textContent="Passwords do not match"; return; }
+  const r = await fetch("/api/auth/password", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({current_password:document.getElementById("p-cur").value, new_password:np})
+  });
+  if (r.ok) { el.textContent="Password updated!"; document.getElementById("p-cur").value=""; document.getElementById("p-new").value=""; document.getElementById("p-cfm").value=""; }
+  else { el.className="msg err"; el.textContent=await r.text(); }
+}
+async function saveKeys() {
+  const el = document.getElementById("s-msg"); el.className="msg"; el.textContent="Saving…";
+  const keys = document.getElementById("s-keys").value;
+  const r = await fetch("/api/ssh-keys", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({keys})});
+  if (r.ok) { el.textContent="SSH authorized_keys saved (0700/0600)!"; SSH_KEYS=keys; }
+  else { el.className="msg err"; el.textContent=await r.text(); }
+}
+async function doRestart() {
+  if (!confirm("Restart eagle3-bridge service? (Takes ~2 seconds, does not reboot OS)")) return;
+  await fetch("/api/restart", {method:"POST"});
+  setTimeout(refreshStatus, 3000);
+}
+async function doUnpair() {
+  const inp = document.getElementById("zb-reset-in").value.trim();
+  const el = document.getElementById("zb-reset-msg"); el.className="msg"; el.textContent="";
+  if (inp !== "RESET") { el.className="msg err"; el.textContent='You must type exact "RESET" to confirm.'; return; }
+  if (!confirm("FINAL WARNING: This will leave the Zigbee smart meter network and erase link keys. Your utility will have to re-enable pairing. Continue?")) return;
+  const r = await fetch("/api/zigbee/unpair", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({confirm:"RESET"})});
+  if (r.ok) { el.textContent="Zigbee network left & link keys cleared."; document.getElementById("zb-reset-in").value=""; refreshStatus(); }
+  else { el.className="msg err"; el.textContent=await r.text(); }
+}
+async function doReboot() {
+  if (!confirm("Reboot EAGLE-3 now?")) return;
+  await fetch("/api/reboot", {method:"POST"});
+  alert("Rebooting… page will reconnect automatically.");
+}
+
+async function bootApp() {
+  await Promise.all([refreshStatus(), loadAllConfig()]);
+  render();
+  setInterval(refreshStatus, 5000);
+}
+checkAuth().then(ok => { if (ok) bootApp(); });
+</script>
+</body>
+</html>
