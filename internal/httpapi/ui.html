@@ -217,12 +217,16 @@ async function refreshStatus() {
     const s = SNAP.system || {};
     document.getElementById("hdr-sub").textContent = `${s.hostname || "eagle3"} · ${s.ip_address || "—"} · v${SNAP.version || ""}`;
     document.getElementById("livedot").classList.toggle("off", !SNAP.ncp_ready);
-    document.getElementById("livetxt").textContent = SNAP.ncp_ready ? `Ch ${SNAP.channel} · ${SNAP.pan_id}` : "NCP connecting…";
+    document.getElementById("livetxt").textContent = SNAP.ncp_ready
+      ? `Ch ${SNAP.channel} · ${SNAP.pan_id}`
+      : (SNAP.auto_joining ? "Unpaired · scanning…" : "NCP connecting…");
     if (TAB === "meter") {
       render();
     } else if (TAB === "sys" && !FW_BUSY && !FW_FLASHING) {
       const fi = document.getElementById("fw-file");
-      if (!fi || !fi.files || !fi.files.length) render();
+      const ae = document.activeElement;
+      const typing = ae && (ae.id === "ic-in" || ae.id === "zb-reset-in");
+      if (!typing && (!fi || !fi.files || !fi.files.length)) render();
     }
   } catch(e) {}
 }
@@ -267,12 +271,13 @@ function render() {
           <div class="big-status ${zbOk?'':'off'}">
             <div class="ring">${zbOk ? "✓" : "!"}</div>
             <div>
-              <div class="t">${zbOk ? "Meter Connected" : "Waiting for Meter"}</div>
-              <div class="s">EZSP v${SNAP.ezsp_version} (${esc(SNAP.stack_version)}) · Ch ${SNAP.channel} · PAN ${esc(SNAP.pan_id)}</div>
+              <div class="t">${zbOk ? "Meter Connected" : (SNAP.auto_joining ? "Unpaired — Scanning for Meter…" : "Waiting for Meter")}</div>
+              <div class="s">EZSP v${SNAP.ezsp_version} (${esc(SNAP.stack_version)})${SNAP.auto_joining ? " · Auto-join active (Ch 11–26)" : ` · Ch ${SNAP.channel} · PAN ${esc(SNAP.pan_id)}`}</div>
             </div>
           </div>
-          <div class="row"><span class="k">Meter MAC</span><span class="v">${esc(SNAP.meter_mac)}</span></div>
-          <div class="row"><span class="k">NCP EUI64</span><span class="v">${esc(SNAP.device_mac)}</span></div>
+          <div class="row"><span class="k">Meter MAC</span><span class="v">${esc((SNAP.meter_mac||"").replace(/^0x/i,""))}</span></div>
+          <div class="row"><span class="k">Zigbee MAC</span><span class="v">${esc((SNAP.device_mac||"").replace(/^0x/i,""))}</span></div>
+          ${SNAP.install_code ? `<div class="row"><span class="k">Install Code</span><span class="v">${esc(SNAP.install_code)}</span></div>` : ''}
           <div class="row"><span class="k">Signal (LQI / RSSI)</span><span class="v">${m.lqi ?? 0} / ${m.rssi ?? 0} dBm</span></div>
           <div class="row"><span class="k">Last Poll</span><span class="v">${hasTs ? new Date(m.last_update).toLocaleTimeString() : "—"}</span></div>
         </div>
@@ -322,6 +327,16 @@ function render() {
             <button class="btn sec" onclick="toggleLed('zigbee')">Toggle Zigbee</button>
           </div>
         </div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <h3>Zigbee Pairing Info (Sticker Backup)</h3>
+        <div class="hint" style="margin-top:0">Store your 16-character hex <strong>Install Code</strong> from the bottom sticker so it stays visible on the Meter tab and is available for automatic pairing if your utility ever replaces your smart meter.</div>
+        <label>Install Code (16 hex characters)</label>
+        <div class="ctl" style="margin-top:4px">
+          <input id="ic-in" value="${escA((CFG && CFG.install_code) || SNAP.install_code || '')}" placeholder="16-char hex (e.g. A1B2C3D4E5F60708)" maxlength="40" style="max-width:340px">
+          <button class="btn" onclick="saveInstallCode()">Save Install Code</button>
+        </div>
+        <div class="msg" id="ic-msg"></div>
       </div>
       <div class="card" style="margin-top:14px">
         <h3>Firmware Update (sysupgrade)</h3>
@@ -545,6 +560,14 @@ async function saveKeys() {
   if (r.ok) { el.textContent="SSH authorized_keys saved (0700/0600)!"; SSH_KEYS=keys; }
   else { el.className="msg err"; el.textContent=await r.text(); }
 }
+async function saveInstallCode() {
+  const el = document.getElementById("ic-msg"); el.className="msg"; el.textContent="Saving…";
+  const code = document.getElementById("ic-in").value.trim();
+  const r = await fetch("/api/config", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({install_code:code})});
+  if (r.ok) { el.textContent = code ? "Install code saved!" : "Install code cleared."; await loadAllConfig(); refreshStatus(); }
+  else { el.className="msg err"; el.textContent=await r.text(); }
+}
+
 async function doRestart() {
   if (!confirm("Restart eagle3-bridge service? (Takes ~2 seconds, does not reboot OS)")) return;
   await fetch("/api/restart", {method:"POST"});

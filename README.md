@@ -47,14 +47,15 @@ The stock EAGLE-3 firmware ships with an outdated, bloated, cloud-tethered softw
 
 ## Features
 
-- **Preserves Utility Meter Pairing:** All Zigbee Smart Energy pairing state, network keys, and Certicom certificates live inside the Ember NCP's own non-volatile memory (`/dev/ttyS1`), untouched by Linux OS flashing. `eagle3-bridge` strictly uses safe resume-only `ezspNetworkInit()` — it never emits `LeaveNetwork`, `ClearKeyTable`, or `JoinNetwork`.
-- **Automatic NCP Watchdog:** Automatically detects serial glitches or stalled meter polls and safely re-initializes `/dev/ttyS1` without losing pairing.
+- **Preserves Utility Meter Pairing (and Supports New/Replacement Meters):** All Zigbee Smart Energy pairing state, network keys, and Certicom certificates live inside the Ember NCP's own non-volatile memory (`/dev/ttyS1`), untouched by Linux OS flashing. When already paired, `eagle3-bridge` strictly uses safe resume-only `ezspNetworkInit()` and `FindAndRejoinNetwork()`. If the NCP is unpaired (`NO_NETWORK`, e.g., a brand-new EAGLE-3 or replacement meter), it automatically scans channels 11–26 using the NCP's factory Install Code (`AES-MMO-128`) and joins once your utility enables pairing.
+- **Automatic NCP Watchdog:** Automatically detects serial glitches, parent loss, or stalled meter polls (triggering CBKE `163k1` re-keying or safe `/dev/ttyS1` re-init) without losing pairing.
 - **Home Assistant Integration (Both Modern & Legacy):**
-  - **MQTT 3.1.1 Auto-Discovery:** Energy demand (W), imported/exported energy (kWh), Zigbee LQI/RSSI, CPU %, RAM %, uptime, IP address, LED switches, and reboot button.
-  - **Backwards-Compatible Local XML (`POST /cgi-bin/post_manager`):** Works out of the box with Home Assistant's built-in `rainforest_eagle` integration (with optional Basic Auth).
-- **Local Web Console (`http://<device-ip>/`):**
-  - First-boot default login **`admin` / `eagle3`** with **forced password change** before any settings unlock (salted SHA-256 + `HttpOnly` HMAC session cookies + login brute-force rate limiting).
-  - Manage Ethernet (DHCP / Static IP / Gateway / DNS), NTP servers, Wi-Fi (disabled by default; stops `wpad` to save ~5 MB RAM), MQTT broker, Legacy API auth, LEDs, and **SSH Public Keys** (`/etc/dropbear/authorized_keys`, key-only SSH).
+  - **MQTT / MQTTS (TLS) Auto-Discovery:** Supports both plain TCP (`:1883`) and **TLS (`:8883`)** with CA verification (plus optional skip-verify for self-signed LAN brokers). Publishes energy demand (W), imported/exported energy (kWh), Zigbee LQI/RSSI, CPU %, RAM %, uptime, IP address, LED switches, and reboot button (with a toggle to disable duplicate meter entities when also using the legacy XML integration).
+  - **Backwards-Compatible Local XML (`POST /cgi-bin/post_manager` on HTTP `:80`):** Works out of the box with Home Assistant's built-in `rainforest_eagle` integration (with optional Basic Auth).
+- **HTTPS Local Web Console (`https://<device-ip>/`):**
+  - Auto-generates a persistent self-signed **ECDSA P-256** TLS certificate on first boot (HTTP `:80` redirects Web UI browsers to HTTPS `:443`, while keeping `/cgi-bin/post_manager` on `:80` for Home Assistant).
+  - First-boot default login **`admin` / `eagle3`** with **forced password change** before any settings unlock (**PBKDF2-HMAC-SHA256** password hashing + `HttpOnly; Secure` HMAC session cookies + login brute-force rate limiting).
+  - Manage Ethernet (DHCP / Static IP / Gateway / DNS), NTP servers, Wi-Fi (disabled by default; stops `wpad` to save ~5 MB RAM), MQTT/MQTTS broker, Legacy API auth, LEDs, **Web Console Firmware Updates (`sysupgrade`)**, and **SSH Public Keys** (`/etc/dropbear/authorized_keys`, key-only SSH).
 - **Accurate Front-Panel LEDs (Isolated-LAN Safe):**
   - **Power LED:** Solid ON when powered on.
   - **Network LED:** Solid ON when Ethernet or Wi-Fi has a valid IPv4 address (no cloud/internet check).
@@ -115,8 +116,10 @@ The EAGLE-3 has **two** physical buttons:
 3. Open **`http://192.168.0.3/`** in your browser (U-Boot HTTP recovery page).
 4. Upload `openwrt-25.12.7-ramips-mt76x8-rainforest_eagle-3-squashfs-sysupgrade.bin` into the **`firmware`** field and click **Update firmware**.
    - **Never** upload anything to the `uboot` or `art` fields.
-   - Wait ~90 seconds for flashing, reboot, and first-boot JFFS2 overlay formatting, then plug the EAGLE-3 into your LAN.
-   - *(Note: flashing directly from U-Boot skips backing up stock `mtd3` first, though `u-boot`, `factory`, `data`, and the Ember NCP's meter pairing are untouched.)*
+   - Wait ~3–4 minutes for flashing, reboot, and first-boot JFFS2 overlay formatting, then plug the EAGLE-3 into your LAN.
+
+> [!WARNING]
+> **Option A skips backing up stock `mtd3`.** While `u-boot`, `factory`, `data`, and the Ember NCP's meter pairing remain untouched, flashing directly from U-Boot means you will not have a backup of the stock firmware if you ever want to revert or sell the device. Use **Option B** or **Option C** if you want a full reversible flash backup first.
 
 ### Option B — Existing SSH Access on Stock OS (Recommended for Full Backup)
 1. **Back up all raw flash partitions first (zero risk):**
@@ -135,9 +138,9 @@ The EAGLE-3 has **two** physical buttons:
 If you want a full stock backup without existing SSH or ever need low-level recovery, open the case and connect a **3.3V TTL** USB-to-UART adapter (`GND`, `TX`, `RX` — never 5V, never connect `VCC`) at **`57600 8N1`**, flow control OFF. This provides both the stock root shell and the `MT7628 #` U-Boot console. See [docs/hardware-layout.md](docs/hardware-layout.md).
 
 ### First-Boot Setup
-1. Open **`http://<your-eagle3-ip>/`** (DHCP assigns an IP automatically using the hardware MAC from `factory`).
+1. Open **`https://<your-eagle3-ip>/`** (or `http://<your-eagle3-ip>/`, which automatically redirects to HTTPS; accept the self-signed device certificate). DHCP assigns an IP automatically using the hardware MAC from `factory`.
 2. Sign in with default **`admin` / `eagle3`** — you will be prompted immediately to set a new Admin password (min 8 chars).
-3. Configure your **NTP server**, optional **MQTT broker**, and paste your **SSH public key** under **Security → SSH Public Keys**.
+3. Configure your **NTP server**, optional **MQTT/MQTTS broker**, and paste your **SSH public key** under **Security → SSH Public Keys**.
 
 ---
 

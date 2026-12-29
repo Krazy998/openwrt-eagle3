@@ -1,2 +1,4 @@
 /etc/eagle3-bridge.json
 /etc/eagle3-defaults-applied
+/etc/eagle3-tls.crt
+/etc/eagle3-tls.key

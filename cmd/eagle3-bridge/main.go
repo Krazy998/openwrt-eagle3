@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -24,13 +25,17 @@ import (
 	"eagle3-bridge/internal/zcl"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 type Config struct {
 	SerialDevice     string             `json:"serial_device"`
 	BaudRate         int                `json:"baud_rate"`
 	XonXoff          bool               `json:"xon_xoff"`
 	HTTPListen       string             `json:"http_listen"`
+	HTTPSListen      string             `json:"https_listen"`
+	TLSCertPath      string             `json:"tls_cert_path"`
+	TLSKeyPath       string             `json:"tls_key_path"`
+	InstallCode      string             `json:"install_code,omitempty"`
 	DemandPollSec    int                `json:"demand_poll_sec"`
 	SummationPollSec int                `json:"summation_poll_sec"`
 	FormatPollSec    int                `json:"format_poll_sec"`
@@ -45,6 +50,9 @@ func defaultConfig() Config {
 		BaudRate:         115200,
 		XonXoff:          true,
 		HTTPListen:       ":80",
+		HTTPSListen:      ":443",
+		TLSCertPath:      "/etc/eagle3-tls.crt",
+		TLSKeyPath:       "/etc/eagle3-tls.key",
 		DemandPollSec:    8,
 		SummationPollSec: 60,
 		FormatPollSec:    120,
@@ -105,7 +113,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	log.Printf("eagle3-bridge v%s starting (device=%s baud=%d http=%s)", version, cfg.SerialDevice, cfg.BaudRate, cfg.HTTPListen)
+	log.Printf("eagle3-bridge v%s starting (device=%s baud=%d http=%s https=%s)", version, cfg.SerialDevice, cfg.BaudRate, cfg.HTTPListen, cfg.HTTPSListen)
 
 	// 1. Auth manager (default admin/eagle3 with forced first-boot password change + brute-force limit)
 	authMgr := httpapi.NewAuthManager(cfg.Auth, func(next httpapi.AuthConfig) error {
@@ -127,6 +135,8 @@ func main() {
 		panID       uint16
 		ncpReady    bool
 		ncpErrStr   string
+		autoJoining bool
+		installCode = cfg.InstallCode
 		meterState  zcl.MeterState
 		sysMon      = sysmon.NewMonitor()
 		sysStats    = sysMon.Sample()
@@ -220,6 +230,8 @@ func main() {
 			PanID:         fmt.Sprintf("0x%04x", panID),
 			NCPReady:      ncpReady,
 			NCPError:      ncpErrStr,
+			AutoJoining:   autoJoining,
+			InstallCode:   installCode,
 			MQTTBroker:    cfg.MQTT.Broker,
 			MQTTConnected: mqUp,
 			MQTTError:     mqErr,
@@ -236,16 +248,34 @@ func main() {
 			netCfg := sysmon.ReadNetworkConfig()
 			cfgMu.Lock()
 			mqttCopy := cfg.MQTT
+			icCopy := cfg.InstallCode
 			cfgMu.Unlock()
 			mqttCopy.Password = ""
 			ac := authMgr.Config()
 			return httpapi.ConfigPayload{
-				Network:   &netCfg,
-				MQTT:      &mqttCopy,
-				LegacyAPI: &httpapi.LegacyAPIConfig{User: ac.LegacyAPIUser},
+				Network:     &netCfg,
+				MQTT:        &mqttCopy,
+				LegacyAPI:   &httpapi.LegacyAPIConfig{User: ac.LegacyAPIUser},
+				InstallCode: &icCopy,
 			}
 		},
 		func(p httpapi.ConfigPayload) error {
+			if p.InstallCode != nil {
+				_, norm, err := zcl.ParseInstallCodeHex(*p.InstallCode)
+				if err != nil {
+					return err
+				}
+				cfgMu.Lock()
+				cfg.InstallCode = norm
+				err = persistConfig()
+				cfgMu.Unlock()
+				if err != nil {
+					return err
+				}
+				stateMu.Lock()
+				installCode = norm
+				stateMu.Unlock()
+			}
 			if p.Network != nil {
 				if err := sysmon.ApplyNetworkConfig(*p.Network); err != nil {
 					return err
@@ -292,15 +322,52 @@ func main() {
 			}
 			stateMu.Lock()
 			ncpReady = false
+			autoJoining = true
 			meterState = zcl.MeterState{}
 			stateMu.Unlock()
 			sysMon.SyncAutoLEDs(false)
 			return nil
 		},
 	)
+	mainHandler := apiSrv.Handler()
+	httpHandler := mainHandler
+
+	var httpsServer *http.Server
+	if cfg.HTTPSListen != "" {
+		tlsCert, err := httpapi.EnsureSelfSignedCert(cfg.TLSCertPath, cfg.TLSKeyPath, sysStats.Hostname)
+		if err != nil {
+			log.Printf("tls: cert init failed (%v); falling back to HTTP only", err)
+		} else {
+			httpsServer = &http.Server{
+				Addr:              cfg.HTTPSListen,
+				Handler:           mainHandler,
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       15 * time.Second,
+				WriteTimeout:      15 * time.Second,
+				IdleTimeout:       60 * time.Second,
+				TLSConfig: &tls.Config{
+					MinVersion:   tls.VersionTLS12,
+					Certificates: []tls.Certificate{tlsCert},
+				},
+			}
+			httpHandler = httpapi.HTTPToHTTPSHandler(cfg.HTTPSListen, mainHandler)
+			go func() {
+				log.Printf("https: listening on %s (self-signed ECDSA P-256)", cfg.HTTPSListen)
+				if err := httpsServer.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+					log.Printf("https server error: %v", err)
+				}
+			}()
+			defer func() {
+				sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = httpsServer.Shutdown(sctx)
+			}()
+		}
+	}
+
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPListen,
-		Handler:           apiSrv.Handler(),
+		Handler:           httpHandler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -351,7 +418,7 @@ func main() {
 
 	// 5. Supervised NCP session loop with automatic watchdog recovery
 	for ctx.Err() == nil {
-		err := runNCPSession(ctx, cfg, &stateMu, &devMAC, &meterMAC, &ezspVer, &stackVerStr, &channel, &panID, &ncpReady, &ncpErrStr, &meterState, sysMon, &mqttPtr, &ncpPtr, startMQTT)
+		err := runNCPSession(ctx, cfg, &stateMu, &devMAC, &meterMAC, &ezspVer, &stackVerStr, &channel, &panID, &ncpReady, &ncpErrStr, &autoJoining, &installCode, &meterState, sysMon, &mqttPtr, &ncpPtr, startMQTT)
 		if ctx.Err() != nil {
 			break
 		}
@@ -382,6 +449,8 @@ func runNCPSession(
 	panID *uint16,
 	ncpReady *bool,
 	ncpErrStr *string,
+	autoJoining *bool,
+	installCode *string,
 	meterState *zcl.MeterState,
 	sysMon *sysmon.Monitor,
 	mqttPtr *atomic.Pointer[mqtt.Client],
@@ -407,13 +476,33 @@ func runNCPSession(
 		return fmt.Errorf("InitSmartEnergy: %w", err)
 	}
 	eui, _ := ncp.GetEui64(initCtx)
+	netState, _ := ncp.NetworkState(initCtx)
 	netParams, _ := ncp.GetNetworkParameters(initCtx)
+	var icRaw []byte
+	var icHex string
+	// Prefer user-saved Install Code from config; fall back to NCP manufacturing token 0x0A
+	stateMu.RLock()
+	savedIC := *installCode
+	stateMu.RUnlock()
+	if savedIC != "" {
+		if raw, norm, perr := zcl.ParseInstallCodeHex(savedIC); perr == nil {
+			icRaw = raw
+			icHex = norm
+		}
+	} else if tok, err := ncp.GetMfgToken(initCtx, ezsp.MfgTokenInstallationCode); err == nil {
+		if raw, formatted, perr := zcl.ParseMfgInstallCode(tok); perr == nil {
+			icRaw = raw
+			icHex = formatted
+			log.Printf("ezsp: factory install code loaded (%d bytes)", len(raw))
+		}
+	}
 	initCancel()
 
 	sv := ncp.StackVersion()
 	dMAC := formatEUI64BE(eui)
 	mMAC := formatEUI64BE(netParams.ExtPanID)
 	svStr := fmt.Sprintf("%d.%d.%d.%d", (sv>>12)&0xF, (sv>>8)&0xF, (sv>>4)&0xF, sv&0xF)
+	isUnpaired := netState == 0x00
 
 	stateMu.Lock()
 	*devMAC = dMAC
@@ -422,12 +511,19 @@ func runNCPSession(
 	*stackVerStr = svStr
 	*channel = netParams.RadioChannel
 	*panID = netParams.PanID
-	*ncpReady = true
+	*ncpReady = !isUnpaired
+	*autoJoining = isUnpaired
+	*installCode = icHex
 	*ncpErrStr = ""
 	stateMu.Unlock()
 
-	log.Printf("NCP ready: EZSP v%d stack=%s dev=%s meter=%s ch=%d pan=0x%04x",
-		ncp.ProtocolVersion(), svStr, dMAC, mMAC, netParams.RadioChannel, netParams.PanID)
+	if isUnpaired {
+		log.Printf("NCP ready (UNPAIRED / NO_NETWORK): EZSP v%d stack=%s dev=%s — auto-join scan active",
+			ncp.ProtocolVersion(), svStr, dMAC)
+	} else {
+		log.Printf("NCP ready: EZSP v%d stack=%s dev=%s meter=%s ch=%d pan=0x%04x",
+			ncp.ProtocolVersion(), svStr, dMAC, mMAC, netParams.RadioChannel, netParams.PanID)
+	}
 
 	startMQTT(dMAC)
 
@@ -484,11 +580,42 @@ func runNCPSession(
 
 	ncp.SetStackStatusHandler(func(st byte) {
 		log.Printf("ezsp: stackStatusHandler status=0x%02x", st)
+		if st == ezsp.StatusNetworkUp {
+			stateMu.RLock()
+			wasJoining := *autoJoining
+			stateMu.RUnlock()
+			if wasJoining {
+				go func() {
+					jctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+					defer cancel()
+					if np, err := ncp.GetNetworkParameters(jctx); err == nil {
+						stateMu.Lock()
+						*meterMAC = formatEUI64BE(np.ExtPanID)
+						*channel = np.RadioChannel
+						*panID = np.PanID
+						*ncpReady = true
+						*autoJoining = false
+						stateMu.Unlock()
+						log.Printf("zigbee: joined smart meter ch=%d pan=0x%04x meter=%s — starting CBKE 163k1",
+							np.RadioChannel, np.PanID, formatEUI64BE(np.ExtPanID))
+					}
+					if err := cbke.StartInitiator(jctx, 0x0000, 1); err != nil {
+						log.Printf("zigbee: post-join CBKE initiator error: %v", err)
+					}
+				}()
+			}
+		}
 	})
 
 	var zclSeq byte
 	var consecutiveErrs int
 	readMeterAttrs := func(attrIDs ...uint16) error {
+		stateMu.RLock()
+		joining := *autoJoining
+		stateMu.RUnlock()
+		if joining {
+			return nil
+		}
 		zclSeq++
 		payload := zcl.BuildReadAttributes(zclSeq, attrIDs...)
 		aps := ezsp.APSFrame{
@@ -516,16 +643,79 @@ func runNCPSession(
 		return nil
 	}
 
-	_ = readMeterAttrs(zcl.AttrUnitOfMeasure, zcl.AttrMultiplier, zcl.AttrDivisor)
-	time.Sleep(500 * time.Millisecond)
-	_ = readMeterAttrs(zcl.AttrInstantDemand)
-	time.Sleep(500 * time.Millisecond)
-	_ = readMeterAttrs(zcl.AttrSummationDelivered, zcl.AttrSummationReceived)
+	tryAutoJoin := func() {
+		rawCode := icRaw
+		if len(rawCode) == 0 {
+			stateMu.RLock()
+			saved := *installCode
+			stateMu.RUnlock()
+			if saved != "" {
+				if r, _, err := zcl.ParseInstallCodeHex(saved); err == nil {
+					rawCode = r
+				}
+			}
+		}
+		if len(rawCode) == 0 {
+			log.Printf("auto-join: no Install Code configured (enter 16-char hex in System -> Zigbee Pairing Info)")
+			return
+		}
+		jctx, jcancel := context.WithTimeout(ctx, 25*time.Second)
+		defer jcancel()
+		ns, err := ncp.NetworkState(jctx)
+		if err != nil || ns != 0x00 {
+			return
+		}
+		linkKey, err := zcl.DeriveInstallCodeLinkKey(rawCode)
+		if err != nil {
+			log.Printf("auto-join: link key derivation failed: %v", err)
+			return
+		}
+		if err := ncp.SetInitialSecurityState(jctx, linkKey); err != nil {
+			log.Printf("auto-join: setInitialSecurityState failed: %v", err)
+			return
+		}
+		nets, err := ncp.ScanActiveNetworks(jctx, ezsp.AllZigbeeChannels)
+		if err != nil {
+			log.Printf("auto-join: active scan err: %v", err)
+			return
+		}
+		var best *ezsp.FoundNetwork
+		for i := range nets {
+			n := &nets[i]
+			if !n.AllowingJoin {
+				continue
+			}
+			if best == nil || n.RSSI > best.RSSI {
+				best = n
+			}
+		}
+		if best == nil {
+			log.Printf("auto-join: scanned %d networks, none allowing join (waiting for utility pairing window)", len(nets))
+			return
+		}
+		log.Printf("auto-join: found open network ch=%d pan=0x%04x rssi=%ddBm — joining...", best.Channel, best.PanID, best.RSSI)
+		if err := ncp.JoinNetwork(jctx, *best); err != nil {
+			log.Printf("auto-join: joinNetwork failed: %v", err)
+		}
+	}
+
+	if isUnpaired {
+		go func() {
+			time.Sleep(3 * time.Second)
+			tryAutoJoin()
+		}()
+	} else {
+		_ = readMeterAttrs(zcl.AttrUnitOfMeasure, zcl.AttrMultiplier, zcl.AttrDivisor)
+		time.Sleep(500 * time.Millisecond)
+		_ = readMeterAttrs(zcl.AttrInstantDemand)
+		time.Sleep(500 * time.Millisecond)
+		_ = readMeterAttrs(zcl.AttrSummationDelivered, zcl.AttrSummationReceived)
+	}
 
 	demandTick := time.NewTicker(time.Duration(cfg.DemandPollSec) * time.Second)
 	summTick := time.NewTicker(time.Duration(cfg.SummationPollSec) * time.Second)
 	fmtTick := time.NewTicker(time.Duration(cfg.FormatPollSec) * time.Second)
-	wdTick := time.NewTicker(60 * time.Second)
+	wdTick := time.NewTicker(45 * time.Second)
 	defer demandTick.Stop()
 	defer summTick.Stop()
 	defer fmtTick.Stop()
@@ -558,6 +748,17 @@ func runNCPSession(
 			ref := last
 			if ref.IsZero() {
 				ref = sessionStart
+			}
+
+			// 0. Unpaired NCP (EMBER_NO_NETWORK): stay in safe periodic scan/join loop
+			if nsErr == nil && ns == 0x00 {
+				wdCancel()
+				stateMu.Lock()
+				*autoJoining = true
+				*ncpReady = false
+				stateMu.Unlock()
+				go tryAutoJoin()
+				continue
 			}
 
 			// 1. Parent-loss self-healing: secure rejoin using existing NVM network key

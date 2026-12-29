@@ -29,6 +29,8 @@ type Snapshot struct {
 	PanID      string         `json:"pan_id"`
 	NCPReady      bool           `json:"ncp_ready"`
 	NCPError      string         `json:"ncp_error,omitempty"`
+	AutoJoining   bool           `json:"auto_joining"`
+	InstallCode   string         `json:"install_code,omitempty"`
 	MQTTBroker    string         `json:"mqtt_broker,omitempty"`
 	MQTTConnected bool           `json:"mqtt_connected"`
 	MQTTError     string         `json:"mqtt_error,omitempty"`
@@ -45,9 +47,10 @@ type LegacyAPIConfig struct {
 
 // ConfigPayload is exchanged on GET/POST /api/config.
 type ConfigPayload struct {
-	Network   *sysmon.NetworkConfig `json:"network,omitempty"`
-	MQTT      *mqtt.Config          `json:"mqtt,omitempty"`
-	LegacyAPI *LegacyAPIConfig      `json:"legacy_api,omitempty"`
+	Network     *sysmon.NetworkConfig `json:"network,omitempty"`
+	MQTT        *mqtt.Config          `json:"mqtt,omitempty"`
+	LegacyAPI   *LegacyAPIConfig      `json:"legacy_api,omitempty"`
+	InstallCode *string               `json:"install_code,omitempty"`
 }
 
 // Server serves Web UI, authenticated JSON/config/SSH-key APIs, and backwards-compatible Rainforest XML.
@@ -67,6 +70,7 @@ type Server struct {
 	fwState         stagedFirmware
 	sysupgradeTest  func(string) (string, error)
 	sysupgradeApply func(string, bool) error
+	memAvailFn      func() (int64, error)
 }
 
 func NewServer(
@@ -181,7 +185,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.auth != nil {
-		s.auth.IssueSessionCookie(w, req.Username)
+		s.auth.IssueSessionCookie(w, r, req.Username)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -192,7 +196,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if s.auth != nil {
-		s.auth.ClearSessionCookie(w)
+		s.auth.ClearSessionCookie(w, r)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"ok":true}` + "\n"))

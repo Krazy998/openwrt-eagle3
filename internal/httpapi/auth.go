@@ -21,6 +21,8 @@ const (
 	DefaultAdminPassword = "eagle3"
 	sessionCookieName    = "eagle3_sid"
 	sessionTTL           = 24 * time.Hour
+	pbkdf2Iterations     = 60000
+	pbkdf2KeyLen         = 32
 )
 
 // AuthConfig is persisted in /etc/eagle3-bridge.json.
@@ -32,22 +34,75 @@ type AuthConfig struct {
 	LegacyAPIPass      string `json:"legacy_api_pass"`
 }
 
-// HashPassword computes a salted SHA-256 password hash ("<salt_hex>$<hash_hex>").
+// pbkdf2SHA256 implements RFC 2898 PBKDF2 with HMAC-SHA256 using Go stdlib only.
+func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
+	prf := hmac.New(sha256.New, password)
+	hashLen := prf.Size()
+	numBlocks := (keyLen + hashLen - 1) / hashLen
+	dk := make([]byte, 0, numBlocks*hashLen)
+	var blockBuf [4]byte
+	u := make([]byte, hashLen)
+	for block := 1; block <= numBlocks; block++ {
+		prf.Reset()
+		prf.Write(salt)
+		blockBuf[0] = byte(block >> 24)
+		blockBuf[1] = byte(block >> 16)
+		blockBuf[2] = byte(block >> 8)
+		blockBuf[3] = byte(block)
+		prf.Write(blockBuf[:])
+		dk = prf.Sum(dk)
+		t := dk[len(dk)-hashLen:]
+		copy(u, t)
+		for i := 2; i <= iter; i++ {
+			prf.Reset()
+			prf.Write(u)
+			u = prf.Sum(u[:0])
+			for j := range t {
+				t[j] ^= u[j]
+			}
+		}
+	}
+	return dk[:keyLen]
+}
+
+// HashPassword computes a PBKDF2-HMAC-SHA256 password hash ("pbkdf2$<iter>$<salt_hex>$<hash_hex>").
 func HashPassword(password string) string {
 	var salt [16]byte
 	_, _ = rand.Read(salt[:])
-	return hashWithSalt(salt[:], password)
+	dk := pbkdf2SHA256([]byte(password), salt[:], pbkdf2Iterations, pbkdf2KeyLen)
+	return fmt.Sprintf("pbkdf2$%d$%s$%s", pbkdf2Iterations, hex.EncodeToString(salt[:]), hex.EncodeToString(dk))
 }
 
-func hashWithSalt(salt []byte, password string) string {
+func hashLegacyWithSalt(salt []byte, password string) string {
 	h := sha256.New()
 	h.Write(salt)
 	h.Write([]byte(password))
 	return hex.EncodeToString(salt) + "$" + hex.EncodeToString(h.Sum(nil))
 }
 
-// VerifyPassword checks a plaintext password against a stored "<salt_hex>$<hash_hex>" hash.
+// VerifyPassword checks a plaintext password against PBKDF2 ("pbkdf2$<iter>$<salt>$<hash>")
+// or legacy salted SHA-256 ("<salt>$<hash>") hashes.
 func VerifyPassword(stored, password string) bool {
+	if strings.HasPrefix(stored, "pbkdf2$") {
+		parts := strings.Split(stored, "$")
+		if len(parts) != 4 {
+			return false
+		}
+		iter, err := strconv.Atoi(parts[1])
+		if err != nil || iter < 1000 || iter > 2000000 {
+			return false
+		}
+		salt, err := hex.DecodeString(parts[2])
+		if err != nil || len(salt) < 8 {
+			return false
+		}
+		want, err := hex.DecodeString(parts[3])
+		if err != nil || len(want) != pbkdf2KeyLen {
+			return false
+		}
+		got := pbkdf2SHA256([]byte(password), salt, iter, len(want))
+		return subtle.ConstantTimeCompare(got, want) == 1
+	}
 	parts := strings.SplitN(stored, "$", 2)
 	if len(parts) != 2 {
 		return false
@@ -56,7 +111,7 @@ func VerifyPassword(stored, password string) bool {
 	if err != nil || len(salt) < 8 {
 		return false
 	}
-	expected := hashWithSalt(salt, password)
+	expected := hashLegacyWithSalt(salt, password)
 	return subtle.ConstantTimeCompare([]byte(stored), []byte(expected)) == 1
 }
 
@@ -138,11 +193,32 @@ func (a *AuthManager) MustChange() bool {
 
 func (a *AuthManager) CheckLogin(user, pass string) bool {
 	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if subtle.ConstantTimeCompare([]byte(user), []byte(a.cfg.AdminUser)) != 1 {
+	adminUser := a.cfg.AdminUser
+	storedHash := a.cfg.PasswordHash
+	a.mu.RUnlock()
+
+	if subtle.ConstantTimeCompare([]byte(user), []byte(adminUser)) != 1 {
 		return false
 	}
-	return VerifyPassword(a.cfg.PasswordHash, pass)
+	if !VerifyPassword(storedHash, pass) {
+		return false
+	}
+	// Transparently upgrade legacy salted SHA-256 hashes to PBKDF2-HMAC-SHA256 on login
+	if !strings.HasPrefix(storedHash, "pbkdf2$") {
+		newHash := HashPassword(pass)
+		a.mu.Lock()
+		if a.cfg.PasswordHash == storedHash {
+			a.cfg.PasswordHash = newHash
+			next := a.cfg
+			a.mu.Unlock()
+			if a.onSave != nil {
+				_ = a.onSave(next)
+			}
+		} else {
+			a.mu.Unlock()
+		}
+	}
+	return true
 }
 
 func (a *AuthManager) ChangePassword(currentPass, newPass string) error {
@@ -205,24 +281,26 @@ func (a *AuthManager) signToken(user string, exp int64) string {
 	return fmt.Sprintf("%s.%d.%s", user, exp, hex.EncodeToString(mac.Sum(nil)))
 }
 
-func (a *AuthManager) IssueSessionCookie(w http.ResponseWriter, user string) {
+func (a *AuthManager) IssueSessionCookie(w http.ResponseWriter, r *http.Request, user string) {
 	exp := time.Now().Add(sessionTTL).Unix()
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    a.signToken(user, exp),
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   r != nil && r.TLS != nil,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(sessionTTL.Seconds()),
 	})
 }
 
-func (a *AuthManager) ClearSessionCookie(w http.ResponseWriter) {
+func (a *AuthManager) ClearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   r != nil && r.TLS != nil,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})

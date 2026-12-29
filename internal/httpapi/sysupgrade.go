@@ -19,6 +19,7 @@ import (
 const (
 	defaultSysupgradePath = "/tmp/fw.bin"
 	maxFirmwareBytes      = 16 << 20 // 16 MiB cap to protect 58 MB RAM tmpfs
+	minSysupgradeMemAvail = 10 << 20 // require >= 10 MiB MemAvailable before staging into /tmp
 )
 
 type stagedFirmware struct {
@@ -58,6 +59,25 @@ func defaultSysupgradeApply(path string, keepSettings bool) error {
 	return nil
 }
 
+func readMemAvailableBytes() (int64, error) {
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "MemAvailable:") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				var kb int64
+				if _, err := fmt.Sscanf(fields[1], "%d", &kb); err == nil {
+					return kb * 1024, nil
+				}
+			}
+		}
+	}
+	return 0, fmt.Errorf("MemAvailable not found in /proc/meminfo")
+}
+
 // SetSysupgradeHooks overrides the firmware path and commands (used for testing).
 func (s *Server) SetSysupgradeHooks(path string, testFn func(string) (string, error), applyFn func(string, bool) error) {
 	s.fwMu.Lock()
@@ -65,6 +85,13 @@ func (s *Server) SetSysupgradeHooks(path string, testFn func(string) (string, er
 	s.fwPath = path
 	s.sysupgradeTest = testFn
 	s.sysupgradeApply = applyFn
+}
+
+// SetMemAvailFunc overrides the /proc/meminfo reader (used for testing).
+func (s *Server) SetMemAvailFunc(fn func() (int64, error)) {
+	s.fwMu.Lock()
+	defer s.fwMu.Unlock()
+	s.memAvailFn = fn
 }
 
 func sanitizeFilename(raw string) string {
@@ -100,7 +127,17 @@ func (s *Server) handleSysupgradeUpload(w http.ResponseWriter, r *http.Request) 
 	if testFn == nil {
 		testFn = defaultSysupgradeTest
 	}
+	memFn := s.memAvailFn
+	if memFn == nil {
+		memFn = readMemAvailableBytes
+	}
 	s.fwMu.Unlock()
+
+	if avail, err := memFn(); err == nil && avail < minSysupgradeMemAvail {
+		http.Error(w, fmt.Sprintf("insufficient free RAM for web upgrade (%.1f MB available, need at least %.1f MB) — disable Wi-Fi or reboot first",
+			float64(avail)/(1024*1024), float64(minSysupgradeMemAvail)/(1024*1024)), http.StatusInsufficientStorage)
+		return
+	}
 
 	partPath := fwPath + ".part"
 	_ = os.Remove(partPath)

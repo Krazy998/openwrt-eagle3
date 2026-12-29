@@ -229,4 +229,67 @@ func TestSysupgradeUploadValidateCancelApply(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatalf("timed out waiting for sysupgrade apply hook")
 	}
+
+	// 5. Low-RAM guard blocks upload with 507 Insufficient Storage
+	srv2 := NewServer(auth, func() Snapshot { return Snapshot{} }, func(string, bool) error { return nil }, func(bool) error { return nil }, nil)
+	srv2.SetSysupgradeHooks(fwPath, func(string) (string, error) { return "", nil }, nil)
+	srv2.SetMemAvailFunc(func() (int64, error) { return 4 << 20, nil }) // 4 MiB < 10 MiB minimum
+	req = httptest.NewRequest(http.MethodPost, "/api/sysupgrade/upload", strings.NewReader(payload))
+	req.AddCookie(cookie)
+	rr = httptest.NewRecorder()
+	srv2.Handler().ServeHTTP(rr, req)
+	if rr.Code != http.StatusInsufficientStorage {
+		t.Fatalf("expected 507 on low RAM, got %d: %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestPBKDF2UpgradeAndHTTPSRedirect(t *testing.T) {
+	// Legacy salted SHA-256 hash should verify and transparently upgrade to pbkdf2$ on login
+	legacyHash := hashLegacyWithSalt([]byte("0123456789abcdef"), "oldpass123")
+	var saved AuthConfig
+	am := NewAuthManager(AuthConfig{
+		AdminUser:    "admin",
+		PasswordHash: legacyHash,
+	}, func(next AuthConfig) error {
+		saved = next
+		return nil
+	})
+	if !am.CheckLogin("admin", "oldpass123") {
+		t.Fatalf("expected legacy hash login to succeed")
+	}
+	if !strings.HasPrefix(saved.PasswordHash, "pbkdf2$") {
+		t.Fatalf("expected transparent upgrade to pbkdf2$, got %q", saved.PasswordHash)
+	}
+	if !VerifyPassword(saved.PasswordHash, "oldpass123") || VerifyPassword(saved.PasswordHash, "wrong") {
+		t.Fatalf("upgraded pbkdf2 hash verification failed")
+	}
+
+	// Self-signed ECDSA P-256 cert generation + reload
+	dir := t.TempDir()
+	crtPath := filepath.Join(dir, "tls.crt")
+	keyPath := filepath.Join(dir, "tls.key")
+	c1, err := EnsureSelfSignedCert(crtPath, keyPath, "eagle3-test")
+	if err != nil || len(c1.Certificate) == 0 {
+		t.Fatalf("EnsureSelfSignedCert generate failed: %v", err)
+	}
+	c2, err := EnsureSelfSignedCert(crtPath, keyPath, "eagle3-test")
+	if err != nil || string(c1.Certificate[0]) != string(c2.Certificate[0]) {
+		t.Fatalf("EnsureSelfSignedCert reload did not reuse existing cert: %v", err)
+	}
+
+	// HTTPToHTTPSHandler keeps /cgi-bin/post_manager on HTTP and redirects UI to HTTPS
+	srv := NewServer(nil, func() Snapshot { return Snapshot{MeterMAC: "0x1234"} }, nil, nil, nil)
+	h := HTTPToHTTPSHandler(":443", srv.Handler())
+
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "http://eagle3.local/", nil))
+	if rr.Code != http.StatusFound || rr.Header().Get("Location") != "https://eagle3.local/" {
+		t.Fatalf("expected 302 redirect to https, got %d loc=%q", rr.Code, rr.Header().Get("Location"))
+	}
+
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "http://eagle3.local/cgi-bin/post_manager", strings.NewReader(`<Command><Name>device_list</Name></Command>`)))
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "0x1234") {
+		t.Fatalf("expected /cgi-bin/post_manager on HTTP to succeed, got %d body=%s", rr.Code, rr.Body.String())
+	}
 }

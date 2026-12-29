@@ -12,33 +12,46 @@ import (
 	"eagle3-bridge/internal/ash"
 )
 
-// EZSP v8 Frame IDs (strictly read-only + Smart Energy metering + CBKE 163k1).
-// Intentionally omits LeaveNetwork, ClearKeyTable, EraseKeyTableEntry, and JoinNetwork.
+// EZSP v8 Frame IDs (Smart Energy metering, CBKE 163k1, NO_NETWORK auto-join, and explicit unpair).
 const (
 	FrameVersion                         uint16 = 0x0000
 	FrameAddEndpoint                     uint16 = 0x0002
-	FrameSetConfigurationValue           uint16 = 0x0053
-	FrameSetPolicy                       uint16 = 0x0055
+	FrameNop                             uint16 = 0x0005
+	FrameGetMfgToken                     uint16 = 0x000B
 	FrameNetworkInit                     uint16 = 0x0017
 	FrameNetworkState                    uint16 = 0x0018
 	FrameStackStatusHandler              uint16 = 0x0019
+	FrameStartScan                       uint16 = 0x001A // ONLY invoked when NCP is in EMBER_NO_NETWORK
+	FrameNetworkFoundHandler             uint16 = 0x001B
+	FrameScanCompleteHandler             uint16 = 0x001C
+	FrameJoinNetwork                     uint16 = 0x001F // ONLY invoked when NCP is in EMBER_NO_NETWORK
+	FrameLeaveNetwork                    uint16 = 0x0020 // ONLY invoked via explicit user-confirmed unpair
+	FrameFindAndRejoinNetwork            uint16 = 0x0021
 	FrameGetEui64                        uint16 = 0x0026
 	FrameGetNodeID                       uint16 = 0x0027
 	FrameGetNetworkParameters            uint16 = 0x0028
 	FrameSendUnicast                     uint16 = 0x0034
 	FrameMessageSentHandler              uint16 = 0x003F
 	FrameIncomingMessageHandler          uint16 = 0x0045
+	FrameSetConfigurationValue           uint16 = 0x0053
+	FrameSetPolicy                       uint16 = 0x0055
+	FrameSetInitialSecurityState         uint16 = 0x0068 // ONLY invoked when NCP is in EMBER_NO_NETWORK
 	FrameGenerateCbkeKeysHandler         uint16 = 0x009E
 	FrameCalculateSmacs                  uint16 = 0x009F
 	FrameCalculateSmacsHandler           uint16 = 0x00A0
 	FrameClearTempDataMaybeStoreLinkKey  uint16 = 0x00A1
 	FrameGenerateCbkeKeys                uint16 = 0x00A4
 	FrameGetCertificate                  uint16 = 0x00A5
-	FrameNop                             uint16 = 0x0005
-	FrameLeaveNetwork                    uint16 = 0x0020 // ONLY invoked via explicit user-confirmed unpair
-	FrameFindAndRejoinNetwork            uint16 = 0x0021
 	FrameClearKeyTable                   uint16 = 0x00B1 // ONLY invoked via explicit user-confirmed unpair
 )
+
+// EZSP Manufacturing Token IDs (Silicon Labs UG100 EzspMfgTokenId)
+const (
+	MfgTokenInstallationCode byte = 0x0A
+)
+
+// Zigbee Channel Mask for channels 11..26
+const AllZigbeeChannels uint32 = 0x07FFF800
 
 // EZSP Config IDs
 const (
@@ -143,6 +156,18 @@ type cbkeSmacsResult struct {
 	responderSmac [16]byte
 }
 
+// FoundNetwork represents a Zigbee network beacon discovered during an active scan.
+type FoundNetwork struct {
+	Channel      byte
+	PanID        uint16
+	ExtPanID     [8]byte
+	AllowingJoin bool
+	StackProfile byte
+	NwkUpdateID  byte
+	LQI          byte
+	RSSI         int8
+}
+
 // Client is a thread-safe EZSP v8 host client over ASHv2.
 type Client struct {
 	tr       *ash.Transport
@@ -156,8 +181,10 @@ type Client struct {
 	waitSeq  byte
 	waitCh   chan []byte
 
-	cbkeKeysCh  chan cbkeKeysResult
-	cbkeSmacsCh chan cbkeSmacsResult
+	cbkeKeysCh   chan cbkeKeysResult
+	cbkeSmacsCh  chan cbkeSmacsResult
+	scanFoundCh  chan FoundNetwork
+	scanDoneCh   chan byte
 
 	cbMu          sync.RWMutex
 	onIncoming    func(IncomingMessage)
@@ -173,6 +200,8 @@ func NewClient(tr *ash.Transport) *Client {
 		tr:          tr,
 		cbkeKeysCh:  make(chan cbkeKeysResult, 2),
 		cbkeSmacsCh: make(chan cbkeSmacsResult, 2),
+		scanFoundCh: make(chan FoundNetwork, 32),
+		scanDoneCh:  make(chan byte, 2),
 		done:        make(chan struct{}),
 	}
 	go c.rxLoop()
@@ -276,6 +305,29 @@ func (c *Client) dispatchFrame(frame []byte) {
 			copy(res.responderSmac[:], body[17:33])
 			select {
 			case c.cbkeSmacsCh <- res:
+			default:
+			}
+		}
+	case FrameNetworkFoundHandler:
+		if len(body) >= 16 {
+			var fn FoundNetwork
+			fn.Channel = body[0]
+			fn.PanID = binary.LittleEndian.Uint16(body[1:3])
+			copy(fn.ExtPanID[:], body[3:11])
+			fn.AllowingJoin = body[11] != 0
+			fn.StackProfile = body[12]
+			fn.NwkUpdateID = body[13]
+			fn.LQI = body[14]
+			fn.RSSI = int8(body[15])
+			select {
+			case c.scanFoundCh <- fn:
+			default:
+			}
+		}
+	case FrameScanCompleteHandler:
+		if len(body) >= 2 {
+			select {
+			case c.scanDoneCh <- body[1]:
 			default:
 			}
 		}
@@ -457,8 +509,117 @@ func (c *Client) InitSmartEnergy(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("networkInit: %w", err)
 	}
-	if len(initResp) > 0 && initResp[0] != StatusSuccess {
+	if len(initResp) > 0 && initResp[0] != StatusSuccess && initResp[0] != StatusNotJoined {
 		return fmt.Errorf("networkInit returned status 0x%02x", initResp[0])
+	}
+	if len(initResp) > 0 && initResp[0] == StatusNotJoined {
+		log.Printf("ezsp: networkInit returned NOT_JOINED (0x93) — NCP is unpaired")
+	}
+	return nil
+}
+
+// GetMfgToken reads a manufacturing token from the Ember NCP (e.g. MfgTokenInstallationCode).
+func (c *Client) GetMfgToken(ctx context.Context, tokenID byte) ([]byte, error) {
+	r, err := c.Call(ctx, FrameGetMfgToken, tokenID)
+	if err != nil {
+		return nil, err
+	}
+	if len(r) < 1 {
+		return nil, errors.New("empty getMfgToken response")
+	}
+	n := int(r[0])
+	if len(r) < 1+n {
+		return nil, fmt.Errorf("truncated getMfgToken (%d < %d)", len(r)-1, n)
+	}
+	out := make([]byte, n)
+	copy(out, r[1:1+n])
+	return out, nil
+}
+
+// SetInitialSecurityState loads the Smart Energy Preconfigured Trust Center Link Key
+// prior to joining a new meter network (ONLY called when NCP is in EMBER_NO_NETWORK).
+func (c *Client) SetInitialSecurityState(ctx context.Context, preconfiguredLinkKey [16]byte) error {
+	// Safety check: refuse if already joined to a network
+	if st, err := c.NetworkState(ctx); err == nil && st != 0x00 {
+		return fmt.Errorf("refusing SetInitialSecurityState: NCP state=0x%02x (not NO_NETWORK)", st)
+	}
+	var p [43]byte
+	// EMBER_HAVE_PRECONFIGURED_KEY(0x0100) | EMBER_REQUIRE_ENCRYPTED_KEY(0x0800) | EMBER_TRUST_CENTER_USES_HASHED_LINK_KEY(0x0004)
+	binary.LittleEndian.PutUint16(p[0:2], 0x0904)
+	copy(p[2:18], preconfiguredLinkKey[:])
+	// p[18:34] networkKey = zeros; p[34] seq = 0; p[35:43] trustCenterEui64 = zeros (any)
+	r, err := c.Call(ctx, FrameSetInitialSecurityState, p[:]...)
+	if err != nil {
+		return err
+	}
+	if len(r) < 1 || r[0] != StatusSuccess {
+		return fmt.Errorf("setInitialSecurityState status=0x%02x", r[0])
+	}
+	return nil
+}
+
+// ScanActiveNetworks scans Zigbee channels 11..26 for open networks (ONLY when NO_NETWORK).
+func (c *Client) ScanActiveNetworks(ctx context.Context, channelMask uint32) ([]FoundNetwork, error) {
+	// Drain stale scan events
+	for len(c.scanFoundCh) > 0 {
+		<-c.scanFoundCh
+	}
+	for len(c.scanDoneCh) > 0 {
+		<-c.scanDoneCh
+	}
+
+	var p [6]byte
+	p[0] = 0x01 // EZSP_ACTIVE_SCAN
+	binary.LittleEndian.PutUint32(p[1:5], channelMask)
+	p[5] = 3 // duration (~150ms per channel)
+	r, err := c.Call(ctx, FrameStartScan, p[:]...)
+	if err != nil {
+		return nil, err
+	}
+	if len(r) < 1 || r[0] != StatusSuccess {
+		return nil, fmt.Errorf("startScan status=0x%02x", r[0])
+	}
+
+	var found []FoundNetwork
+	scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for {
+		select {
+		case fn := <-c.scanFoundCh:
+			found = append(found, fn)
+		case <-c.scanDoneCh:
+			for len(c.scanFoundCh) > 0 {
+				found = append(found, <-c.scanFoundCh)
+			}
+			return found, nil
+		case <-scanCtx.Done():
+			return found, scanCtx.Err()
+		}
+	}
+}
+
+// JoinNetwork joins an open Smart Energy meter PAN as an EMBER_END_DEVICE (0x03).
+// Strictly refuses to run if the NCP is not in EMBER_NO_NETWORK (0x00).
+func (c *Client) JoinNetwork(ctx context.Context, target FoundNetwork) error {
+	if st, err := c.NetworkState(ctx); err == nil && st != 0x00 {
+		return fmt.Errorf("refusing JoinNetwork: NCP state=0x%02x (not NO_NETWORK)", st)
+	}
+	var p [21]byte
+	p[0] = 0x03 // EMBER_END_DEVICE
+	copy(p[1:9], target.ExtPanID[:])
+	binary.LittleEndian.PutUint16(p[9:11], target.PanID)
+	p[11] = byte(int8(8)) // +8 dBm radio TX power
+	p[12] = target.Channel
+	p[13] = 0x00 // EMBER_USE_MAC_ASSOCIATION
+	// p[14:16] nwkManagerId = 0x0000
+	p[16] = target.NwkUpdateID
+	binary.LittleEndian.PutUint32(p[17:21], AllZigbeeChannels)
+	r, err := c.Call(ctx, FrameJoinNetwork, p[:]...)
+	if err != nil {
+		return err
+	}
+	if len(r) < 1 || r[0] != StatusSuccess {
+		return fmt.Errorf("joinNetwork status=0x%02x", r[0])
 	}
 	return nil
 }
