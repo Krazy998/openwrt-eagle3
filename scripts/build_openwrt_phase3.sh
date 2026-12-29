@@ -77,6 +77,6 @@ fi
 
 mkdir -p "${REPO_ROOT}/build"
 cp "${BUILT_IMG}" "${OUT_BIN}"
-sha256sum "${OUT_BIN}" | tee "${OUT_BIN}.sha256"
+(cd "${REPO_ROOT}/build" && sha256sum "$(basename "${OUT_BIN}")") | tee "${OUT_BIN}.sha256"
 ls -lh "${OUT_BIN}"
 echo "==> Build complete: ${OUT_BIN}"
