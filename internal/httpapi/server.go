@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"eagle3-bridge/internal/mqtt"
@@ -51,16 +52,21 @@ type ConfigPayload struct {
 
 // Server serves Web UI, authenticated JSON/config/SSH-key APIs, and backwards-compatible Rainforest XML.
 type Server struct {
-	auth         *AuthManager
-	getSnap      func() Snapshot
-	setLED       func(name string, on bool) error
-	setStealth   func(stealth bool) error
-	onReboot     func() error
-	onRestart    func()
-	onUnpair     func() error
-	getConfig    func() ConfigPayload
-	saveConfig   func(ConfigPayload) error
-	sshKeyPath   string
+	auth            *AuthManager
+	getSnap         func() Snapshot
+	setLED          func(name string, on bool) error
+	setStealth      func(stealth bool) error
+	onReboot        func() error
+	onRestart       func()
+	onUnpair        func() error
+	getConfig       func() ConfigPayload
+	saveConfig      func(ConfigPayload) error
+	sshKeyPath      string
+	fwMu            sync.Mutex
+	fwPath          string
+	fwState         stagedFirmware
+	sysupgradeTest  func(string) (string, error)
+	sysupgradeApply func(string, bool) error
 }
 
 func NewServer(
@@ -105,6 +111,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/restart", s.requireAuth(true, s.handleRestart))
 	mux.HandleFunc("/api/reboot", s.requireAuth(true, s.handleReboot))
 	mux.HandleFunc("/api/zigbee/unpair", s.requireAuth(true, s.handleZigbeeUnpair))
+	mux.HandleFunc("/api/sysupgrade/upload", s.requireAuth(true, s.handleSysupgradeUpload))
+	mux.HandleFunc("/api/sysupgrade/cancel", s.requireAuth(true, s.handleSysupgradeCancel))
+	mux.HandleFunc("/api/sysupgrade/apply", s.requireAuth(true, s.handleSysupgradeApply))
 	mux.HandleFunc("/cgi-bin/post_manager", s.handlePostManager)
 	return mux
 }

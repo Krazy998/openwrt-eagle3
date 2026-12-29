@@ -75,7 +75,7 @@ All code is 100% open source and verifiable — **zero third-party Go dependenci
 go test -v -race ./...
 mkdir -p build
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
-  go build -ldflags="-s -w" -o build/eagle3-bridge ./cmd/eagle3-bridge
+  go build -trimpath -ldflags="-s -w" -o build/eagle3-bridge ./cmd/eagle3-bridge
 ```
 
 ### 2. Build the Clean OpenWrt `25.12.7` Firmware Image
@@ -141,15 +141,21 @@ If you want a full stock backup without existing SSH or ever need low-level reco
 
 ---
 
-## Upgrading Over SSH
+## Upgrading Firmware
 
-Once your EAGLE-3 is running this clean OpenWrt OS (with your SSH public key added under **Security → SSH Public Keys**), you can upgrade to newer releases directly over SSH.
+Once your EAGLE-3 is running this clean OpenWrt OS, you can upgrade to newer releases via the **Web Console** (`v0.5.0+`) or **over SSH**.
 
 > [!NOTE]
-> Both upgrade methods below only update the Linux OS / `eagle3-bridge` daemon on SPI NOR flash — they **never touch the Ember Zigbee NCP radio**, so your utility smart meter pairing is preserved.
+> All upgrade methods below only update the Linux OS / `eagle3-bridge` daemon on SPI NOR flash — they **never touch the Ember Zigbee NCP radio**, so your utility smart meter pairing is preserved.
 
-### Full Firmware Upgrade (`sysupgrade`)
-Use this when upgrading to a new `.bin` release (OpenWrt kernel/OS updates + new `eagle3-bridge`):
+### Option 1 — Web Console (`v0.5.0+`, Easiest)
+1. Download the new `.bin` and `.sha256` from the GitHub Releases page.
+2. Open **`http://<your-eagle3-ip>/`** → **System** → **Firmware Update (`sysupgrade`)**.
+3. Select the `.bin` file and click **Upload & Verify**. The device streams it directly to `/tmp/fw.bin`, validates it with `sysupgrade -T`, and displays its **SHA-256** checksum.
+4. Confirm the SHA-256 matches the release `.sha256` file, choose whether to **Keep current settings** (checked by default), and click **Flash & Reboot**. Do not unplug power during flashing (~3–4 minutes).
+
+### Option 2 — Over SSH (`sysupgrade`)
+Use this from any version (including `v0.4.x`) once your SSH public key is added under **Security → SSH Public Keys**:
 
 1. **Copy the new firmware image to `/tmp` on the EAGLE-3** (use `scp -O` for OpenWrt's minimal Dropbear SSH server):
    ```bash
