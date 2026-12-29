@@ -1,8 +1,8 @@
 package zcl
 
 import (
-	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -164,7 +164,7 @@ func (h *CBKEHandler) onResponderInitiate(ctx context.Context, sender uint16, sr
 
 func (h *CBKEHandler) onInitiatorInitiateResp(ctx context.Context, sender uint16, srcEP, seq byte, partnerCert [48]byte) error {
 	h.mu.Lock()
-	if !h.active || !h.amInitiator {
+	if !h.active || !h.amInitiator || sender != h.partnerNode {
 		h.mu.Unlock()
 		return errors.New("cbke: unexpected InitiateResponse")
 	}
@@ -184,9 +184,9 @@ func (h *CBKEHandler) onInitiatorInitiateResp(ctx context.Context, sender uint16
 
 func (h *CBKEHandler) onEphemeralData(ctx context.Context, sender uint16, srcEP byte, asServer bool, seq byte, partnerPub [22]byte) error {
 	h.mu.Lock()
-	if !h.active {
+	if !h.active || sender != h.partnerNode {
 		h.mu.Unlock()
-		return errors.New("cbke: EphemeralData without active handshake")
+		return errors.New("cbke: EphemeralData without matching active handshake")
 	}
 	amInit := h.amInitiator
 	partnerCert := h.partnerCert
@@ -232,9 +232,9 @@ func (h *CBKEHandler) onEphemeralData(ctx context.Context, sender uint16, srcEP 
 
 func (h *CBKEHandler) onConfirmKeyData(ctx context.Context, sender uint16, srcEP byte, asServer bool, seq byte, partnerSmac [16]byte) error {
 	h.mu.Lock()
-	if !h.active {
+	if !h.active || sender != h.partnerNode {
 		h.mu.Unlock()
-		return errors.New("cbke: ConfirmKeyData without active handshake")
+		return errors.New("cbke: ConfirmKeyData without matching active handshake")
 	}
 	amInit := h.amInitiator
 	expected := h.expectedSMAC
@@ -242,7 +242,7 @@ func (h *CBKEHandler) onConfirmKeyData(ctx context.Context, sender uint16, srcEP
 	h.active = false
 	h.mu.Unlock()
 
-	if !bytes.Equal(partnerSmac[:], expected[:]) {
+	if subtle.ConstantTimeCompare(partnerSmac[:], expected[:]) != 1 {
 		_ = h.crypto.ClearTemporaryDataMaybeStoreLinkKey(ctx, false)
 		log.Printf("cbke: SMAC mismatch from 0x%04x — discarding temporary key", sender)
 		_ = h.sendTerminate(ctx, sender, srcEP, asServer, seq, 0x04 /* BAD_KEY_CONFIRM */)

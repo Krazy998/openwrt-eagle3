@@ -118,11 +118,14 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 	var conn net.Conn
 	var err error
 	if c.cfg.UseTLS {
-		tlsCfg := &tls.Config{
-			MinVersion:         tls.VersionTLS12,
-			InsecureSkipVerify: c.cfg.TLSInsecureSkipVerify,
+		tlsDialer := &tls.Dialer{
+			NetDialer: dialer,
+			Config: &tls.Config{
+				MinVersion:         tls.VersionTLS12,
+				InsecureSkipVerify: c.cfg.TLSInsecureSkipVerify,
+			},
 		}
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, tlsCfg)
+		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
@@ -338,9 +341,12 @@ func ReadPacket(r *bufio.Reader) (pType byte, flags byte, payload []byte, err er
 		if b&0x80 == 0 {
 			break
 		}
+		if i == 3 {
+			return 0, 0, nil, errors.New("mqtt: malformed remaining length")
+		}
 		mult *= 128
 	}
-	if remLen > 1<<20 {
+	if remLen > 64<<10 {
 		return 0, 0, nil, errors.New("mqtt: packet too large")
 	}
 	payload = make([]byte, remLen)

@@ -25,7 +25,7 @@ import (
 	"eagle3-bridge/internal/zcl"
 )
 
-const version = "0.6.1"
+const version = "0.7.0"
 
 type Config struct {
 	SerialDevice     string             `json:"serial_device"`
@@ -70,406 +70,284 @@ func formatEUI64BE(le [8]byte) string {
 		le[7], le[6], le[5], le[4], le[3], le[2], le[1], le[0])
 }
 
-func main() {
-	// Route info logs to stdout (so procd logs them as daemon.info instead of daemon.err)
-	log.SetOutput(os.Stdout)
-	// Keep Go heap strictly bounded for 58 MB RAM MT7628AN
-	debug.SetMemoryLimit(8 << 20)
+// Bridge coordinates the Ember NCP session, MQTT client, system telemetry, and HTTP/HTTPS console.
+type Bridge struct {
+	cfgPath string
+	cfgMu   sync.Mutex
+	cfg     Config
 
-	cfgPath := flag.String("config", "/etc/eagle3-bridge.json", "path to JSON config file")
-	httpAddr := flag.String("http", "", "override HTTP listen address (e.g. :80)")
-	devPath := flag.String("device", "", "override serial device (default /dev/ttyS1)")
-	flag.Parse()
+	stateMu     sync.RWMutex
+	devMAC      string
+	meterMAC    string
+	ezspVer     byte
+	stackVerStr string
+	channel     byte
+	panID       uint16
+	ncpReady    bool
+	ncpErrStr   string
+	autoJoining bool
+	installCode string
+	meterState  zcl.MeterState
+	sysStats    sysmon.Stats
 
-	cfg := defaultConfig()
-	if *cfgPath != "" {
-		if b, err := os.ReadFile(*cfgPath); err == nil {
-			if err := json.Unmarshal(b, &cfg); err != nil {
-				log.Fatalf("parse config %s: %v", *cfgPath, err)
-			}
-		} else if !os.IsNotExist(err) {
-			log.Fatalf("read config %s: %v", *cfgPath, err)
+	sysMon     *sysmon.Monitor
+	authMgr    *httpapi.AuthManager
+	mqttPtr    atomic.Pointer[mqtt.Client]
+	ncpPtr     atomic.Pointer[ezsp.Client]
+	mqttMu     sync.Mutex
+	mqttCancel context.CancelFunc
+	mqttOnce   sync.Once
+}
+
+func newBridge(cfgPath string, cfg Config) *Bridge {
+	b := &Bridge{
+		cfgPath:     cfgPath,
+		cfg:         cfg,
+		installCode: cfg.InstallCode,
+		sysMon:      sysmon.NewMonitor(),
+	}
+	b.sysStats = b.sysMon.Sample()
+	b.authMgr = httpapi.NewAuthManager(cfg.Auth, func(next httpapi.AuthConfig) error {
+		b.cfgMu.Lock()
+		b.cfg.Auth = next
+		err := b.persistConfigLocked()
+		b.cfgMu.Unlock()
+		return err
+	})
+	return b
+}
+
+func (b *Bridge) persistConfigLocked() error {
+	if b.cfgPath == "" {
+		return nil
+	}
+	raw, err := json.MarshalIndent(b.cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return sysmon.WriteFileAtomic(b.cfgPath, raw, 0600)
+}
+
+func (b *Bridge) snapshot() httpapi.Snapshot {
+	b.stateMu.RLock()
+	defer b.stateMu.RUnlock()
+	b.cfgMu.Lock()
+	broker := b.cfg.MQTT.Broker
+	b.cfgMu.Unlock()
+	var mqUp bool
+	var mqErr string
+	if mc := b.mqttPtr.Load(); mc != nil {
+		mqUp, mqErr = mc.Status()
+	}
+	return httpapi.Snapshot{
+		Version:       version,
+		DeviceMAC:     b.devMAC,
+		MeterMAC:      b.meterMAC,
+		EZSPVer:       b.ezspVer,
+		StackVer:      b.stackVerStr,
+		Channel:       b.channel,
+		PanID:         fmt.Sprintf("0x%04x", b.panID),
+		NCPReady:      b.ncpReady,
+		NCPError:      b.ncpErrStr,
+		AutoJoining:   b.autoJoining,
+		InstallCode:   b.installCode,
+		MQTTBroker:    broker,
+		MQTTConnected: mqUp,
+		MQTTError:     mqErr,
+		StealthLED:    b.sysMon.IsStealth(),
+		Meter:         b.meterState,
+		System:        b.sysStats,
+	}
+}
+
+func (b *Bridge) isZigbeeOnline() bool {
+	b.stateMu.RLock()
+	defer b.stateMu.RUnlock()
+	return b.ncpReady && !b.meterState.LastUpdate.IsZero() && time.Since(b.meterState.LastUpdate) < 90*time.Second
+}
+
+func (b *Bridge) setStealthLED(on bool) error {
+	if err := b.sysMon.SetStealth(on); err != nil {
+		return err
+	}
+	if !on {
+		b.sysMon.SyncAutoLEDs(b.isZigbeeOnline())
+	}
+	return nil
+}
+
+func (b *Bridge) handleMQTTCommand(baseTopic, topic string, payload []byte, retained bool) {
+	cmd := strings.TrimPrefix(topic, baseTopic+"/cmd/")
+	val := strings.TrimSpace(string(payload))
+	switch {
+	case cmd == "led/stealth":
+		on := strings.EqualFold(val, "ON") || val == "1" || strings.EqualFold(val, "true")
+		if err := b.setStealthLED(on); err != nil {
+			log.Printf("mqtt stealth led error: %v", err)
+			return
+		}
+		b.publishSystemStats()
+	case strings.HasPrefix(cmd, "led/"):
+		ledName := strings.TrimPrefix(cmd, "led/")
+		on := strings.EqualFold(val, "ON") || val == "1" || strings.EqualFold(val, "true")
+		if err := b.sysMon.SetLED(ledName, on); err != nil {
+			log.Printf("mqtt led %s error: %v", ledName, err)
+			return
+		}
+		b.publishSystemStats()
+	case cmd == "reboot" && strings.EqualFold(val, "PRESS"):
+		if retained {
+			log.Printf("mqtt: ignoring retained reboot command to prevent reboot loop")
+			return
+		}
+		log.Printf("mqtt: reboot requested via Home Assistant")
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			_ = sysmon.Reboot()
+		}()
+	}
+}
+
+func (b *Bridge) publishSystemStats() {
+	st := b.sysMon.Sample()
+	b.stateMu.Lock()
+	b.sysStats = st
+	b.stateMu.Unlock()
+	if mc := b.mqttPtr.Load(); mc != nil {
+		if raw, err := json.Marshal(st); err == nil {
+			_ = mc.Publish(mc.BaseTopic()+"/system", raw, true)
 		}
 	}
-	if *httpAddr != "" {
-		cfg.HTTPListen = *httpAddr
+}
+
+func (b *Bridge) reloadMQTT(ctx context.Context) {
+	b.mqttMu.Lock()
+	defer b.mqttMu.Unlock()
+	if b.mqttCancel != nil {
+		b.mqttCancel()
+		b.mqttCancel = nil
 	}
-	if *devPath != "" {
-		cfg.SerialDevice = *devPath
+	b.mqttPtr.Store(nil)
+
+	b.cfgMu.Lock()
+	mCfg := b.cfg.MQTT
+	b.cfgMu.Unlock()
+	if mCfg.Broker == "" {
+		return
 	}
 
-	var cfgMu sync.Mutex
-	persistConfig := func() error {
-		if *cfgPath == "" {
-			return nil
-		}
-		b, err := json.MarshalIndent(cfg, "", "  ")
+	b.stateMu.RLock()
+	dMAC := b.devMAC
+	b.stateMu.RUnlock()
+	if dMAC == "" {
+		dMAC = "eagle3"
+	}
+	devID := "eagle3_" + strings.TrimPrefix(dMAC, "0x")
+	mctx, cancel := context.WithCancel(ctx)
+	b.mqttCancel = cancel
+
+	mc := mqtt.NewClient(
+		mCfg,
+		func(c *mqtt.Client) {
+			mqtt.PublishHADiscovery(c, devID, version)
+			_ = c.Subscribe(c.BaseTopic() + "/cmd/#")
+		},
+		func(topic string, payload []byte, retained bool) {
+			b.handleMQTTCommand(mCfg.BaseTopic, topic, payload, retained)
+		},
+	)
+	b.mqttPtr.Store(mc)
+	go mc.Run(mctx)
+}
+
+func (b *Bridge) getConfigPayload() httpapi.ConfigPayload {
+	netCfg := sysmon.ReadNetworkConfig()
+	b.cfgMu.Lock()
+	mqttCopy := b.cfg.MQTT
+	icCopy := b.cfg.InstallCode
+	b.cfgMu.Unlock()
+	mqttCopy.Password = ""
+	ac := b.authMgr.Config()
+	return httpapi.ConfigPayload{
+		Network:     &netCfg,
+		MQTT:        &mqttCopy,
+		LegacyAPI:   &httpapi.LegacyAPIConfig{User: ac.LegacyAPIUser},
+		InstallCode: &icCopy,
+	}
+}
+
+func (b *Bridge) saveConfigPayload(ctx context.Context, p httpapi.ConfigPayload) error {
+	if p.InstallCode != nil {
+		_, norm, err := zcl.ParseInstallCodeHex(*p.InstallCode)
 		if err != nil {
 			return err
 		}
-		return sysmon.WriteFileAtomic(*cfgPath, b, 0600)
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	log.Printf("eagle3-bridge v%s starting (device=%s baud=%d http=%s https=%s)", version, cfg.SerialDevice, cfg.BaudRate, cfg.HTTPListen, cfg.HTTPSListen)
-
-	// 1. Auth manager (default admin/eagle3 with forced first-boot password change + brute-force limit)
-	authMgr := httpapi.NewAuthManager(cfg.Auth, func(next httpapi.AuthConfig) error {
-		cfgMu.Lock()
-		cfg.Auth = next
-		err := persistConfig()
-		cfgMu.Unlock()
-		return err
-	})
-
-	// 2. Shared state & system monitor
-	var (
-		stateMu     sync.RWMutex
-		devMAC      string
-		meterMAC    string
-		ezspVer     byte
-		stackVerStr string
-		channel     byte
-		panID       uint16
-		ncpReady    bool
-		ncpErrStr   string
-		autoJoining bool
-		installCode = cfg.InstallCode
-		meterState  zcl.MeterState
-		sysMon      = sysmon.NewMonitor()
-		sysStats    = sysMon.Sample()
-		mqttPtr     atomic.Pointer[mqtt.Client]
-		ncpPtr      atomic.Pointer[ezsp.Client]
-		mqttMu      sync.Mutex
-		mqttCancel  context.CancelFunc
-	)
-
-	reloadMQTT := func() {
-		mqttMu.Lock()
-		defer mqttMu.Unlock()
-		if mqttCancel != nil {
-			mqttCancel()
-			mqttCancel = nil
-		}
-		mqttPtr.Store(nil)
-
-		cfgMu.Lock()
-		mCfg := cfg.MQTT
-		cfgMu.Unlock()
-		if mCfg.Broker == "" {
-			return
-		}
-
-		stateMu.RLock()
-		dMAC := devMAC
-		stateMu.RUnlock()
-		if dMAC == "" {
-			dMAC = "eagle3"
-		}
-		devID := "eagle3_" + strings.TrimPrefix(dMAC, "0x")
-		mctx, cancel := context.WithCancel(ctx)
-		mqttCancel = cancel
-
-		mc := mqtt.NewClient(
-			mCfg,
-			func(c *mqtt.Client) {
-				mqtt.PublishHADiscovery(c, devID, version)
-				_ = c.Subscribe(mCfg.BaseTopic + "/cmd/#")
-			},
-			func(topic string, payload []byte, retained bool) {
-				cmd := strings.TrimPrefix(topic, mCfg.BaseTopic+"/cmd/")
-				val := strings.TrimSpace(string(payload))
-				switch {
-				case strings.HasPrefix(cmd, "led/"):
-					ledName := strings.TrimPrefix(cmd, "led/")
-					on := strings.EqualFold(val, "ON") || val == "1" || strings.EqualFold(val, "true")
-					if err := sysMon.SetLED(ledName, on); err != nil {
-						log.Printf("mqtt led %s error: %v", ledName, err)
-					} else {
-						stateMu.Lock()
-						sysStats = sysMon.Sample()
-						b, _ := json.Marshal(sysStats)
-						stateMu.Unlock()
-						if c := mqttPtr.Load(); c != nil {
-							_ = c.Publish(c.BaseTopic()+"/system", b, true)
-						}
-					}
-				case cmd == "reboot" && strings.EqualFold(val, "PRESS"):
-					if retained {
-						log.Printf("mqtt: ignoring retained reboot command to prevent reboot loop")
-						return
-					}
-					log.Printf("mqtt: reboot requested via Home Assistant")
-					go func() {
-						time.Sleep(500 * time.Millisecond)
-						_ = sysmon.Reboot()
-					}()
-				}
-			},
-		)
-		mqttPtr.Store(mc)
-		go mc.Run(mctx)
-	}
-
-	// Immediately drive Power + Network LEDs
-	sysMon.SyncAutoLEDs(false)
-
-	getSnap := func() httpapi.Snapshot {
-		stateMu.RLock()
-		defer stateMu.RUnlock()
-		var mqUp bool
-		var mqErr string
-		if mc := mqttPtr.Load(); mc != nil {
-			mqUp, mqErr = mc.Status()
-		}
-		return httpapi.Snapshot{
-			Version:       version,
-			DeviceMAC:     devMAC,
-			MeterMAC:      meterMAC,
-			EZSPVer:       ezspVer,
-			StackVer:      stackVerStr,
-			Channel:       channel,
-			PanID:         fmt.Sprintf("0x%04x", panID),
-			NCPReady:      ncpReady,
-			NCPError:      ncpErrStr,
-			AutoJoining:   autoJoining,
-			InstallCode:   installCode,
-			MQTTBroker:    cfg.MQTT.Broker,
-			MQTTConnected: mqUp,
-			MQTTError:     mqErr,
-			StealthLED:    sysMon.IsStealth(),
-			Meter:         meterState,
-			System:        sysStats,
-		}
-	}
-
-	// 3. Start HTTP server immediately with full timeouts
-	apiSrv := httpapi.NewServer(authMgr, getSnap, sysMon.SetLED, sysMon.SetStealth, sysmon.Reboot)
-	apiSrv.SetConfigHandlers(
-		func() httpapi.ConfigPayload {
-			netCfg := sysmon.ReadNetworkConfig()
-			cfgMu.Lock()
-			mqttCopy := cfg.MQTT
-			icCopy := cfg.InstallCode
-			cfgMu.Unlock()
-			mqttCopy.Password = ""
-			ac := authMgr.Config()
-			return httpapi.ConfigPayload{
-				Network:     &netCfg,
-				MQTT:        &mqttCopy,
-				LegacyAPI:   &httpapi.LegacyAPIConfig{User: ac.LegacyAPIUser},
-				InstallCode: &icCopy,
-			}
-		},
-		func(p httpapi.ConfigPayload) error {
-			if p.InstallCode != nil {
-				_, norm, err := zcl.ParseInstallCodeHex(*p.InstallCode)
-				if err != nil {
-					return err
-				}
-				cfgMu.Lock()
-				cfg.InstallCode = norm
-				err = persistConfig()
-				cfgMu.Unlock()
-				if err != nil {
-					return err
-				}
-				stateMu.Lock()
-				installCode = norm
-				stateMu.Unlock()
-			}
-			if p.Network != nil {
-				if err := sysmon.ApplyNetworkConfig(*p.Network); err != nil {
-					return err
-				}
-			}
-			if p.MQTT != nil {
-				cfgMu.Lock()
-				cfg.MQTT.Broker = strings.TrimSpace(p.MQTT.Broker)
-				cfg.MQTT.UseTLS = p.MQTT.UseTLS
-				cfg.MQTT.TLSInsecureSkipVerify = p.MQTT.TLSInsecureSkipVerify
-				cfg.MQTT.DisableMeterEntities = p.MQTT.DisableMeterEntities
-				cfg.MQTT.Username = strings.TrimSpace(p.MQTT.Username)
-				if p.MQTT.Password != "" {
-					cfg.MQTT.Password = p.MQTT.Password
-				}
-				if p.MQTT.BaseTopic != "" {
-					cfg.MQTT.BaseTopic = strings.TrimSpace(p.MQTT.BaseTopic)
-				}
-				err := persistConfig()
-				cfgMu.Unlock()
-				if err != nil {
-					return err
-				}
-				reloadMQTT()
-			}
-			return nil
-		},
-	)
-	apiSrv.SetServiceHandlers(
-		func() {
-			log.Printf("service restart requested via Web Console (procd will respawn)")
-			stop()
-		},
-		func() error {
-			c := ncpPtr.Load()
-			if c == nil {
-				return fmt.Errorf("NCP not connected")
-			}
-			log.Printf("WARNING: explicit Zigbee unpair confirmed by user — leaving network & clearing keys")
-			uctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			if err := c.LeaveAndClearKeys(uctx); err != nil {
-				return err
-			}
-			stateMu.Lock()
-			ncpReady = false
-			autoJoining = true
-			meterState = zcl.MeterState{}
-			stateMu.Unlock()
-			sysMon.SyncAutoLEDs(false)
-			return nil
-		},
-	)
-	mainHandler := apiSrv.Handler()
-	httpHandler := mainHandler
-
-	var httpsServer *http.Server
-	if cfg.HTTPSListen != "" {
-		tlsCert, err := httpapi.EnsureSelfSignedCert(cfg.TLSCertPath, cfg.TLSKeyPath, sysStats.Hostname)
+		b.cfgMu.Lock()
+		b.cfg.InstallCode = norm
+		err = b.persistConfigLocked()
+		b.cfgMu.Unlock()
 		if err != nil {
-			log.Printf("tls: cert init failed (%v); falling back to HTTP only", err)
-		} else {
-			httpsServer = &http.Server{
-				Addr:              cfg.HTTPSListen,
-				Handler:           mainHandler,
-				ReadHeaderTimeout: 5 * time.Second,
-				ReadTimeout:       15 * time.Second,
-				WriteTimeout:      15 * time.Second,
-				IdleTimeout:       60 * time.Second,
-				TLSConfig: &tls.Config{
-					MinVersion:   tls.VersionTLS12,
-					Certificates: []tls.Certificate{tlsCert},
-				},
-			}
-			httpHandler = httpapi.HTTPToHTTPSHandler(cfg.HTTPSListen, mainHandler)
-			go func() {
-				log.Printf("https: listening on %s (self-signed ECDSA P-256)", cfg.HTTPSListen)
-				if err := httpsServer.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
-					log.Printf("https server error: %v", err)
-				}
-			}()
-			defer func() {
-				sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				_ = httpsServer.Shutdown(sctx)
-			}()
+			return err
+		}
+		b.stateMu.Lock()
+		b.installCode = norm
+		b.stateMu.Unlock()
+	}
+	if p.Network != nil {
+		if err := sysmon.ApplyNetworkConfig(*p.Network); err != nil {
+			return err
 		}
 	}
-
-	httpServer := &http.Server{
-		Addr:              cfg.HTTPListen,
-		Handler:           httpHandler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-	go func() {
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Printf("http server error: %v", err)
+	if p.MQTT != nil {
+		b.cfgMu.Lock()
+		b.cfg.MQTT.Broker = strings.TrimSpace(p.MQTT.Broker)
+		b.cfg.MQTT.UseTLS = p.MQTT.UseTLS
+		b.cfg.MQTT.TLSInsecureSkipVerify = p.MQTT.TLSInsecureSkipVerify
+		b.cfg.MQTT.DisableMeterEntities = p.MQTT.DisableMeterEntities
+		b.cfg.MQTT.Username = strings.TrimSpace(p.MQTT.Username)
+		if p.MQTT.Password != "" {
+			b.cfg.MQTT.Password = p.MQTT.Password
 		}
-	}()
-	defer func() {
-		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = httpServer.Shutdown(sctx)
-	}()
-
-	// Background LED & system telemetry sync loop (zero redundant sysfs writes)
-	go func() {
-		t := time.NewTicker(10 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				stateMu.RLock()
-				zbUp := ncpReady && !meterState.LastUpdate.IsZero() && time.Since(meterState.LastUpdate) < 90*time.Second
-				stateMu.RUnlock()
-				sysMon.SyncAutoLEDs(zbUp)
-				st := sysMon.Sample()
-				stateMu.Lock()
-				sysStats = st
-				stateMu.Unlock()
-				if mc := mqttPtr.Load(); mc != nil {
-					if b, err := json.Marshal(st); err == nil {
-						_ = mc.Publish(mc.BaseTopic()+"/system", b, true)
-					}
-				}
-			}
+		if p.MQTT.BaseTopic != "" {
+			b.cfg.MQTT.BaseTopic = strings.TrimSpace(p.MQTT.BaseTopic)
 		}
-	}()
-
-	// 4. Start MQTT once NCP reports device MAC (and reloadMQTT handles live config updates)
-	var mqttOnce sync.Once
-	startMQTT := func(deviceMAC string) {
-		mqttOnce.Do(func() { reloadMQTT() })
-	}
-
-	// 5. Supervised NCP session loop with automatic watchdog recovery
-	for ctx.Err() == nil {
-		err := runNCPSession(ctx, cfg, &stateMu, &devMAC, &meterMAC, &ezspVer, &stackVerStr, &channel, &panID, &ncpReady, &ncpErrStr, &autoJoining, &installCode, &meterState, sysMon, &mqttPtr, &ncpPtr, startMQTT)
-		if ctx.Err() != nil {
-			break
-		}
-		stateMu.Lock()
-		ncpReady = false
+		err := b.persistConfigLocked()
+		b.cfgMu.Unlock()
 		if err != nil {
-			ncpErrStr = err.Error()
+			return err
 		}
-		stateMu.Unlock()
-		sysMon.SyncAutoLEDs(false)
-		log.Printf("NCP session ended (%v); reconnecting in 5s...", err)
-		select {
-		case <-time.After(5 * time.Second):
-		case <-ctx.Done():
-		}
+		b.reloadMQTT(ctx)
 	}
-	log.Printf("eagle3-bridge shutting down cleanly")
+	return nil
 }
 
-func runNCPSession(
-	ctx context.Context,
-	cfg Config,
-	stateMu *sync.RWMutex,
-	devMAC, meterMAC *string,
-	ezspVer *byte,
-	stackVerStr *string,
-	channel *byte,
-	panID *uint16,
-	ncpReady *bool,
-	ncpErrStr *string,
-	autoJoining *bool,
-	installCode *string,
-	meterState *zcl.MeterState,
-	sysMon *sysmon.Monitor,
-	mqttPtr *atomic.Pointer[mqtt.Client],
-	ncpPtr *atomic.Pointer[ezsp.Client],
-	startMQTT func(string),
-) error {
-	ser, err := ash.OpenSerial(cfg.SerialDevice, cfg.BaudRate, cfg.XonXoff)
+func (b *Bridge) runTelemetryLoop(ctx context.Context) {
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			b.stateMu.RLock()
+			zbUp := b.ncpReady && !b.meterState.LastUpdate.IsZero() && time.Since(b.meterState.LastUpdate) < 90*time.Second
+			b.stateMu.RUnlock()
+			b.sysMon.SyncAutoLEDs(zbUp)
+			b.publishSystemStats()
+		}
+	}
+}
+
+func (b *Bridge) runNCPSession(ctx context.Context) error {
+	ser, err := ash.OpenSerial(b.cfg.SerialDevice, b.cfg.BaudRate, b.cfg.XonXoff)
 	if err != nil {
 		return fmt.Errorf("open serial: %w", err)
 	}
 	tr := ash.NewTransport(ser)
 	ncp := ezsp.NewClient(tr)
-	ncpPtr.Store(ncp)
+	b.ncpPtr.Store(ncp)
 	defer func() {
-		ncpPtr.CompareAndSwap(ncp, nil)
+		b.ncpPtr.CompareAndSwap(ncp, nil)
 		_ = ncp.Close()
 	}()
 
@@ -482,20 +360,19 @@ func runNCPSession(
 	eui, _ := ncp.GetEui64(initCtx)
 	netState, _ := ncp.NetworkState(initCtx)
 	netParams, _ := ncp.GetNetworkParameters(initCtx)
-	var icRaw []byte
+
+	var factoryICRaw []byte
 	var icHex string
-	// Prefer user-saved Install Code from config; fall back to NCP manufacturing token 0x0A
-	stateMu.RLock()
-	savedIC := *installCode
-	stateMu.RUnlock()
+	b.stateMu.RLock()
+	savedIC := b.installCode
+	b.stateMu.RUnlock()
 	if savedIC != "" {
-		if raw, norm, perr := zcl.ParseInstallCodeHex(savedIC); perr == nil {
-			icRaw = raw
+		if _, norm, perr := zcl.ParseInstallCodeHex(savedIC); perr == nil {
 			icHex = norm
 		}
 	} else if tok, err := ncp.GetMfgToken(initCtx, ezsp.MfgTokenInstallationCode); err == nil {
 		if raw, formatted, perr := zcl.ParseMfgInstallCode(tok); perr == nil {
-			icRaw = raw
+			factoryICRaw = raw
 			icHex = formatted
 			log.Printf("ezsp: factory install code loaded (%d bytes)", len(raw))
 		}
@@ -508,18 +385,18 @@ func runNCPSession(
 	svStr := fmt.Sprintf("%d.%d.%d.%d", (sv>>12)&0xF, (sv>>8)&0xF, (sv>>4)&0xF, sv&0xF)
 	isUnpaired := netState == 0x00
 
-	stateMu.Lock()
-	*devMAC = dMAC
-	*meterMAC = mMAC
-	*ezspVer = ncp.ProtocolVersion()
-	*stackVerStr = svStr
-	*channel = netParams.RadioChannel
-	*panID = netParams.PanID
-	*ncpReady = !isUnpaired
-	*autoJoining = isUnpaired
-	*installCode = icHex
-	*ncpErrStr = ""
-	stateMu.Unlock()
+	b.stateMu.Lock()
+	b.devMAC = dMAC
+	b.meterMAC = mMAC
+	b.ezspVer = ncp.ProtocolVersion()
+	b.stackVerStr = svStr
+	b.channel = netParams.RadioChannel
+	b.panID = netParams.PanID
+	b.ncpReady = !isUnpaired
+	b.autoJoining = isUnpaired
+	b.installCode = icHex
+	b.ncpErrStr = ""
+	b.stateMu.Unlock()
 
 	if isUnpaired {
 		log.Printf("NCP ready (UNPAIRED / NO_NETWORK): EZSP v%d stack=%s dev=%s — auto-join scan active",
@@ -529,7 +406,7 @@ func runNCPSession(
 			ncp.ProtocolVersion(), svStr, dMAC, mMAC, netParams.RadioChannel, netParams.PanID)
 	}
 
-	startMQTT(dMAC)
+	b.mqttOnce.Do(func() { b.reloadMQTT(ctx) })
 
 	cbke := zcl.NewCBKEHandler(ncp, func(cctx context.Context, dest uint16, dstEP byte, payload []byte) error {
 		aps := ezsp.APSFrame{
@@ -552,22 +429,22 @@ func runNCPSession(
 				log.Printf("zcl 0x0702 parse err: %v", err)
 				return
 			}
-			stateMu.Lock()
-			meterState.LastLQI = msg.LastHopLQI
-			meterState.LastRSSI = msg.LastHopRSSI
-			updated := meterState.ApplyMeterAttrs(attrs, time.Now())
-			msCopy := *meterState
-			stateMu.Unlock()
+			b.stateMu.Lock()
+			b.meterState.LastLQI = msg.LastHopLQI
+			b.meterState.LastRSSI = msg.LastHopRSSI
+			updated := b.meterState.ApplyMeterAttrs(attrs, time.Now())
+			msCopy := b.meterState
+			b.stateMu.Unlock()
 			if updated {
-				sysMon.SyncAutoLEDs(true)
+				b.sysMon.SyncAutoLEDs(true)
 				if msCopy.ReadyToPublish() {
 					if loggedFirstMeter.CompareAndSwap(false, true) {
 						log.Printf("meter online: demand=%dW delivered=%.3fkWh received=%.3fkWh lqi=%d rssi=%ddBm",
 							msCopy.DemandWatts, msCopy.DeliveredKWh, msCopy.ReceivedKWh, msCopy.LastLQI, msCopy.LastRSSI)
 					}
-					if mc := mqttPtr.Load(); mc != nil {
-						if b, err := json.Marshal(msCopy); err == nil {
-							_ = mc.Publish(mc.BaseTopic()+"/meter", b, true)
+					if mc := b.mqttPtr.Load(); mc != nil {
+						if raw, err := json.Marshal(msCopy); err == nil {
+							_ = mc.Publish(mc.BaseTopic()+"/meter", raw, true)
 						}
 					}
 				}
@@ -587,21 +464,21 @@ func runNCPSession(
 	ncp.SetStackStatusHandler(func(st byte) {
 		log.Printf("ezsp: stackStatusHandler status=0x%02x", st)
 		if st == ezsp.StatusNetworkUp {
-			stateMu.RLock()
-			wasJoining := *autoJoining
-			stateMu.RUnlock()
+			b.stateMu.RLock()
+			wasJoining := b.autoJoining
+			b.stateMu.RUnlock()
 			if wasJoining {
 				go func() {
 					jctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 					defer cancel()
 					if np, err := ncp.GetNetworkParameters(jctx); err == nil {
-						stateMu.Lock()
-						*meterMAC = formatEUI64BE(np.ExtPanID)
-						*channel = np.RadioChannel
-						*panID = np.PanID
-						*ncpReady = true
-						*autoJoining = false
-						stateMu.Unlock()
+						b.stateMu.Lock()
+						b.meterMAC = formatEUI64BE(np.ExtPanID)
+						b.channel = np.RadioChannel
+						b.panID = np.PanID
+						b.ncpReady = true
+						b.autoJoining = false
+						b.stateMu.Unlock()
 						log.Printf("zigbee: joined smart meter ch=%d pan=0x%04x meter=%s — starting CBKE 163k1",
 							np.RadioChannel, np.PanID, formatEUI64BE(np.ExtPanID))
 					}
@@ -616,9 +493,9 @@ func runNCPSession(
 	var zclSeq byte
 	var consecutiveErrs int
 	readMeterAttrs := func(attrIDs ...uint16) error {
-		stateMu.RLock()
-		joining := *autoJoining
-		stateMu.RUnlock()
+		b.stateMu.RLock()
+		joining := b.autoJoining
+		b.stateMu.RUnlock()
 		if joining {
 			return nil
 		}
@@ -650,18 +527,17 @@ func runNCPSession(
 	}
 
 	tryAutoJoin := func() {
-		// Always prefer the latest user-configured Install Code; fall back to factory NCP token 0x0A
 		var rawCode []byte
-		stateMu.RLock()
-		saved := *installCode
-		stateMu.RUnlock()
+		b.stateMu.RLock()
+		saved := b.installCode
+		b.stateMu.RUnlock()
 		if saved != "" {
 			if r, _, err := zcl.ParseInstallCodeHex(saved); err == nil {
 				rawCode = r
 			}
 		}
 		if len(rawCode) == 0 {
-			rawCode = icRaw
+			rawCode = factoryICRaw
 		}
 		if len(rawCode) == 0 {
 			log.Printf("auto-join: no Install Code configured (enter 16-char hex in System -> Zigbee Pairing Info)")
@@ -720,9 +596,9 @@ func runNCPSession(
 		_ = readMeterAttrs(zcl.AttrSummationDelivered, zcl.AttrSummationReceived)
 	}
 
-	demandTick := time.NewTicker(time.Duration(cfg.DemandPollSec) * time.Second)
-	summTick := time.NewTicker(time.Duration(cfg.SummationPollSec) * time.Second)
-	fmtTick := time.NewTicker(time.Duration(cfg.FormatPollSec) * time.Second)
+	demandTick := time.NewTicker(time.Duration(b.cfg.DemandPollSec) * time.Second)
+	summTick := time.NewTicker(time.Duration(b.cfg.SummationPollSec) * time.Second)
+	fmtTick := time.NewTicker(time.Duration(b.cfg.FormatPollSec) * time.Second)
 	wdTick := time.NewTicker(45 * time.Second)
 	defer demandTick.Stop()
 	defer summTick.Stop()
@@ -750,34 +626,31 @@ func runNCPSession(
 		case <-wdTick.C:
 			wdCtx, wdCancel := context.WithTimeout(ctx, 10*time.Second)
 			ns, nsErr := ncp.NetworkState(wdCtx)
-			stateMu.RLock()
-			last := meterState.LastUpdate
-			stateMu.RUnlock()
+			b.stateMu.RLock()
+			last := b.meterState.LastUpdate
+			b.stateMu.RUnlock()
 			ref := last
 			if ref.IsZero() {
 				ref = sessionStart
 			}
 
-			// 0. Unpaired NCP (EMBER_NO_NETWORK): stay in safe periodic scan/join loop
 			if nsErr == nil && ns == 0x00 {
 				wdCancel()
-				stateMu.Lock()
-				*autoJoining = true
-				*ncpReady = false
-				stateMu.Unlock()
+				b.stateMu.Lock()
+				b.autoJoining = true
+				b.ncpReady = false
+				b.stateMu.Unlock()
 				go tryAutoJoin()
 				continue
 			}
 
-			// 1. Parent-loss self-healing: secure rejoin using existing NVM network key
-			if nsErr == nil && ns == 0x03 /* EMBER_JOINED_NETWORK_NO_PARENT */ && time.Since(lastRejoin) > 2*time.Minute {
+			if nsErr == nil && ns == 0x03 && time.Since(lastRejoin) > 2*time.Minute {
 				lastRejoin = time.Now()
 				log.Printf("watchdog: joined with no parent (state=0x03) — triggering secure rejoin")
 				if err := ncp.FindAndRejoinNetwork(wdCtx, true, 0); err != nil {
 					log.Printf("watchdog: secure rejoin error: %v", err)
 				}
-			} else if nsErr == nil && ns == 0x02 /* EMBER_JOINED_NETWORK */ && time.Since(ref) > 2*time.Minute && time.Since(lastCbke) > 10*time.Minute {
-				// 2. Link-key expiry self-healing: proactively initiate CBKE 163k1 re-key
+			} else if nsErr == nil && ns == 0x02 && time.Since(ref) > 2*time.Minute && time.Since(lastCbke) > 10*time.Minute {
 				lastCbke = time.Now()
 				log.Printf("watchdog: no meter data for %s while joined — initiating CBKE 163k1 re-key", time.Since(ref).Round(time.Second))
 				go func() {
@@ -790,10 +663,150 @@ func runNCPSession(
 			}
 			wdCancel()
 
-			// 3. Full NCP session reset fallback if still silent for >5 minutes
 			if time.Since(ref) > 5*time.Minute {
 				return fmt.Errorf("watchdog: no meter update for %s", time.Since(ref).Round(time.Second))
 			}
 		}
 	}
+}
+
+func main() {
+	log.SetOutput(os.Stdout)
+	debug.SetMemoryLimit(8 << 20)
+
+	cfgPath := flag.String("config", "/etc/eagle3-bridge.json", "path to JSON config file")
+	httpAddr := flag.String("http", "", "override HTTP listen address (e.g. :80)")
+	devPath := flag.String("device", "", "override serial device (default /dev/ttyS1)")
+	flag.Parse()
+
+	cfg := defaultConfig()
+	if *cfgPath != "" {
+		if raw, err := os.ReadFile(*cfgPath); err == nil {
+			if err := json.Unmarshal(raw, &cfg); err != nil {
+				log.Fatalf("parse config %s: %v", *cfgPath, err)
+			}
+		} else if !os.IsNotExist(err) {
+			log.Fatalf("read config %s: %v", *cfgPath, err)
+		}
+	}
+	if *httpAddr != "" {
+		cfg.HTTPListen = *httpAddr
+	}
+	if *devPath != "" {
+		cfg.SerialDevice = *devPath
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	log.Printf("eagle3-bridge v%s starting (device=%s baud=%d http=%s https=%s)", version, cfg.SerialDevice, cfg.BaudRate, cfg.HTTPListen, cfg.HTTPSListen)
+
+	bridge := newBridge(*cfgPath, cfg)
+	bridge.sysMon.SyncAutoLEDs(false)
+
+	apiSrv := httpapi.NewServer(bridge.authMgr, bridge.snapshot, bridge.sysMon.SetLED, bridge.setStealthLED, sysmon.Reboot)
+	apiSrv.SetConfigHandlers(
+		bridge.getConfigPayload,
+		func(p httpapi.ConfigPayload) error { return bridge.saveConfigPayload(ctx, p) },
+	)
+	apiSrv.SetServiceHandlers(
+		func() {
+			log.Printf("service restart requested via Web Console (procd will respawn)")
+			stop()
+		},
+		func() error {
+			c := bridge.ncpPtr.Load()
+			if c == nil {
+				return fmt.Errorf("NCP not connected")
+			}
+			log.Printf("WARNING: explicit Zigbee unpair confirmed by user — leaving network & clearing keys")
+			uctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			if err := c.LeaveAndClearKeys(uctx); err != nil {
+				return err
+			}
+			bridge.stateMu.Lock()
+			bridge.ncpReady = false
+			bridge.autoJoining = true
+			bridge.meterState = zcl.MeterState{}
+			bridge.stateMu.Unlock()
+			bridge.sysMon.SyncAutoLEDs(false)
+			return nil
+		},
+	)
+
+	mainHandler := apiSrv.Handler()
+	httpHandler := mainHandler
+	if cfg.HTTPSListen != "" {
+		tlsCert, err := httpapi.EnsureSelfSignedCert(cfg.TLSCertPath, cfg.TLSKeyPath, bridge.sysStats.Hostname)
+		if err != nil {
+			log.Printf("tls: cert init failed (%v); falling back to HTTP only", err)
+		} else {
+			httpsServer := &http.Server{
+				Addr:              cfg.HTTPSListen,
+				Handler:           mainHandler,
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       15 * time.Second,
+				WriteTimeout:      15 * time.Second,
+				IdleTimeout:       60 * time.Second,
+				TLSConfig: &tls.Config{
+					MinVersion:   tls.VersionTLS12,
+					Certificates: []tls.Certificate{tlsCert},
+				},
+			}
+			httpHandler = httpapi.HTTPToHTTPSHandler(cfg.HTTPSListen, mainHandler)
+			go func() {
+				log.Printf("https: listening on %s (self-signed ECDSA P-256)", cfg.HTTPSListen)
+				if err := httpsServer.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+					log.Printf("https server error: %v", err)
+				}
+			}()
+			defer func() {
+				sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = httpsServer.Shutdown(sctx)
+			}()
+		}
+	}
+
+	httpServer := &http.Server{
+		Addr:              cfg.HTTPListen,
+		Handler:           httpHandler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	go func() {
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("http server error: %v", err)
+		}
+	}()
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(sctx)
+	}()
+
+	go bridge.runTelemetryLoop(ctx)
+
+	for ctx.Err() == nil {
+		err := bridge.runNCPSession(ctx)
+		if ctx.Err() != nil {
+			break
+		}
+		bridge.stateMu.Lock()
+		bridge.ncpReady = false
+		if err != nil {
+			bridge.ncpErrStr = err.Error()
+		}
+		bridge.stateMu.Unlock()
+		bridge.sysMon.SyncAutoLEDs(false)
+		log.Printf("NCP session ended (%v); reconnecting in 5s...", err)
+		select {
+		case <-time.After(5 * time.Second):
+		case <-ctx.Done():
+		}
+	}
+	log.Printf("eagle3-bridge shutting down cleanly")
 }

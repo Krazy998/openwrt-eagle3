@@ -124,6 +124,10 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) requireAuth(blockIfMustChange bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+			http.Error(w, "cross-site POST rejected", http.StatusForbidden)
+			return
+		}
 		if s.auth != nil {
 			if _, ok := s.auth.Authenticate(r); !ok {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -167,6 +171,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+		http.Error(w, "cross-site POST rejected", http.StatusForbidden)
+		return
+	}
 	if s.auth != nil && !s.auth.AllowLoginAttempt(r.RemoteAddr) {
 		http.Error(w, "too many failed login attempts, wait 1 minute", http.StatusTooManyRequests)
 		return
@@ -195,6 +203,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+		http.Error(w, "cross-site POST rejected", http.StatusForbidden)
+		return
+	}
 	if s.auth != nil {
 		s.auth.ClearSessionCookie(w, r)
 	}
@@ -426,10 +442,13 @@ func (s *Server) handlePostManager(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(&vars, `<Variable><Name>zigbee:InstantaneousDemand</Name><Value>%.3f</Value><Units>kW</Units></Variable>`,
 				float64(snap.Meter.DemandWatts)/1000.0)
 		}
-		if snap.Meter.HasFormatting && snap.Meter.HasSummation {
-			fmt.Fprintf(&vars, `<Variable><Name>zigbee:CurrentSummationDelivered</Name><Value>%.3f</Value><Units>kWh</Units></Variable>`+
-				`<Variable><Name>zigbee:CurrentSummationReceived</Name><Value>%.3f</Value><Units>kWh</Units></Variable>`,
-				snap.Meter.DeliveredKWh, snap.Meter.ReceivedKWh)
+		if snap.Meter.HasFormatting && snap.Meter.HasDelivered {
+			fmt.Fprintf(&vars, `<Variable><Name>zigbee:CurrentSummationDelivered</Name><Value>%.3f</Value><Units>kWh</Units></Variable>`,
+				snap.Meter.DeliveredKWh)
+		}
+		if snap.Meter.HasFormatting && snap.Meter.HasReceived {
+			fmt.Fprintf(&vars, `<Variable><Name>zigbee:CurrentSummationReceived</Name><Value>%.3f</Value><Units>kWh</Units></Variable>`,
+				snap.Meter.ReceivedKWh)
 		}
 		fmt.Fprintf(w, `<Device><DeviceDetails><Name>Electric Meter</Name><HardwareAddress>%s</HardwareAddress><ConnectionStatus>%s</ConnectionStatus></DeviceDetails><Components><Component><Name>Main</Name><Variables>%s</Variables></Component></Components></Device>`,
 			snap.MeterMAC, connStatus, vars.String())
@@ -443,7 +462,7 @@ func (s *Server) handlePostManager(w http.ResponseWriter, r *http.Request) {
 			snap.DeviceMAC, snap.MeterMAC, zbNow, uint32(snap.Meter.RawDemand)&0xFFFFFF, mult, div)
 
 	case strings.Contains(body, "get_current_summation"):
-		if !snap.Meter.HasFormatting || !snap.Meter.HasSummation {
+		if !snap.Meter.HasFormatting || !snap.Meter.HasDelivered {
 			http.Error(w, "meter summation not ready", http.StatusServiceUnavailable)
 			return
 		}

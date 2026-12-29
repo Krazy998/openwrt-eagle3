@@ -69,13 +69,18 @@ func WriteSSHKeys(path, raw string) error {
 	return WriteFileAtomic(path, []byte(content), 0600)
 }
 
-// WriteFileAtomic writes data to a temporary sibling file, fsyncs it, and atomically renames it
-// into place so a sudden power cut on JFFS2 never leaves a truncated file.
+// WriteFileAtomic writes data to a unique temporary sibling file, fsyncs it, and atomically
+// renames it into place so a sudden power cut on JFFS2 never leaves a truncated file.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("create %s: %w", tmp, err)
+		return fmt.Errorf("create temp for %s: %w", path, err)
+	}
+	tmp := f.Name()
+	if err := f.Chmod(perm); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("chmod %s: %w", tmp, err)
 	}
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
@@ -91,7 +96,6 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	_ = os.Chmod(tmp, perm)
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("rename %s -> %s: %w", tmp, path, err)

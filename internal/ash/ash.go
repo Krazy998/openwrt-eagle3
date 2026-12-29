@@ -303,6 +303,7 @@ func (t *Transport) readLoop() {
 func (t *Transport) handleFrame(stuffed []byte) {
 	ctrl, payload, err := DecodeRawFrame(stuffed)
 	if err != nil {
+		t.sendNak(byte(t.ackNum.Load() & 0x07))
 		return
 	}
 

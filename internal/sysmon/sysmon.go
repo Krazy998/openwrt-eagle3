@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ type Stats struct {
 	MemUsedPct   float64         `json:"mem_used_pct"`
 	OverlayFreeB uint64          `json:"overlay_free_bytes"`
 	DataFreeB    uint64          `json:"data_free_bytes"`
+	StealthLED   bool            `json:"stealth_led"`
 	LEDs         map[string]bool `json:"leds"`
 }
 
@@ -57,6 +59,7 @@ func (m *Monitor) Sample() Stats {
 		Load1m:       readLoad1m(),
 		OverlayFreeB: diskFree("/overlay"),
 		DataFreeB:    diskFree("/data"),
+		StealthLED:   m.IsStealth(),
 		LEDs:         make(map[string]bool, len(m.ledNames)),
 	}
 	s.MemTotalKB, s.MemAvailKB = readMemInfo()
@@ -181,9 +184,12 @@ func HasNetworkIP() bool {
 	return false
 }
 
-// Reboot flushes filesystems and triggers a clean Linux reboot.
+// Reboot triggers a clean OpenWrt procd reboot so services stop and JFFS2 /overlay unmounts cleanly.
 func Reboot() error {
 	syscall.Sync()
+	if err := exec.Command("/sbin/reboot").Run(); err == nil {
+		return nil
+	}
 	return syscall.Reboot(syscall.LINUX_REBOOT_CMD_RESTART)
 }
 
@@ -294,7 +300,7 @@ func primaryIPv4() string {
 	}
 	for _, a := range addrs {
 		if ipnet, ok := a.(*net.IPNet); ok && !ipnet.IP.IsLoopback() {
-			if v4 := ipnet.IP.To4(); v4 != nil {
+			if v4 := ipnet.IP.To4(); v4 != nil && !v4.IsLinkLocalUnicast() {
 				return v4.String()
 			}
 		}

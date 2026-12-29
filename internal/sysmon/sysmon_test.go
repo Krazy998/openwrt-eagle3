@@ -32,3 +32,22 @@ func TestSampleAndLEDs(t *testing.T) {
 		t.Fatalf("unexpected LED map: %+v", s.LEDs)
 	}
 }
+
+func TestValidateNetworkConfig(t *testing.T) {
+	// Valid DHCP + disabled Wi-Fi
+	if err := ValidateNetworkConfig(NetworkConfig{Proto: "dhcp", WifiDisabled: true}); err != nil {
+		t.Fatalf("expected valid dhcp config: %v", err)
+	}
+	// Enabled Wi-Fi with short WPA2 key (< 8 chars) must fail
+	if err := ValidateNetworkConfig(NetworkConfig{Proto: "dhcp", WifiDisabled: false, WifiSSID: "HomeNet", WifiKey: "short"}); err == nil {
+		t.Fatal("expected error for <8 char WPA2 key")
+	}
+	// Enabled Wi-Fi with newline in SSID must fail
+	if err := ValidateNetworkConfig(NetworkConfig{Proto: "dhcp", WifiDisabled: false, WifiSSID: "Bad\nSSID", WifiKey: "validpass123"}); err == nil {
+		t.Fatal("expected error for control char in SSID")
+	}
+	// Valid enabled Wi-Fi
+	if err := ValidateNetworkConfig(NetworkConfig{Proto: "dhcp", WifiDisabled: false, WifiSSID: "HomeNet", WifiKey: "validpass123"}); err != nil {
+		t.Fatalf("expected valid wifi config: %v", err)
+	}
+}

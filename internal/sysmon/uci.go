@@ -77,8 +77,17 @@ func ReadNetworkConfig() NetworkConfig {
 	return cfg
 }
 
-// ApplyNetworkConfig validates and applies UCI network/DNS/NTP/Wi-Fi settings, then reloads services.
-func ApplyNetworkConfig(cfg NetworkConfig) error {
+func hasControlChars(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateNetworkConfig checks all fields of NetworkConfig before mutating UCI.
+func ValidateNetworkConfig(cfg NetworkConfig) error {
 	if cfg.Proto != "dhcp" && cfg.Proto != "static" {
 		return fmt.Errorf("invalid proto %q (must be dhcp or static)", cfg.Proto)
 	}
@@ -103,10 +112,29 @@ func ApplyNetworkConfig(cfg NetworkConfig) error {
 			return fmt.Errorf("invalid NTP server %q", s)
 		}
 	}
-	if h := strings.TrimSpace(cfg.Hostname); h != "" {
-		if !validHostToken(h) {
-			return fmt.Errorf("invalid hostname %q", h)
+	if h := strings.TrimSpace(cfg.Hostname); h != "" && !validHostToken(h) {
+		return fmt.Errorf("invalid hostname %q", h)
+	}
+	if !cfg.WifiDisabled {
+		ssid := strings.TrimSpace(cfg.WifiSSID)
+		if ssid == "" || len(ssid) > 32 || hasControlChars(ssid) {
+			return fmt.Errorf("invalid Wi-Fi SSID (must be 1-32 printable characters)")
 		}
+		if cfg.WifiKey != "" {
+			if len(cfg.WifiKey) < 8 || len(cfg.WifiKey) > 63 || hasControlChars(cfg.WifiKey) {
+				return fmt.Errorf("invalid WPA2 password (must be 8-63 printable characters)")
+			}
+		}
+	}
+	return nil
+}
+
+// ApplyNetworkConfig validates and applies UCI network/DNS/NTP/Wi-Fi settings, then reloads services.
+func ApplyNetworkConfig(cfg NetworkConfig) error {
+	if err := ValidateNetworkConfig(cfg); err != nil {
+		return err
+	}
+	if h := strings.TrimSpace(cfg.Hostname); h != "" {
 		if err := uciSet("system.@system[0].hostname", h); err != nil {
 			return err
 		}
@@ -117,10 +145,16 @@ func ApplyNetworkConfig(cfg NetworkConfig) error {
 		return err
 	}
 	if cfg.Proto == "static" {
-		_ = uciSet("network.lan.ipaddr", strings.TrimSpace(cfg.IPAddr))
-		_ = uciSet("network.lan.netmask", strings.TrimSpace(cfg.Netmask))
+		if err := uciSet("network.lan.ipaddr", strings.TrimSpace(cfg.IPAddr)); err != nil {
+			return err
+		}
+		if err := uciSet("network.lan.netmask", strings.TrimSpace(cfg.Netmask)); err != nil {
+			return err
+		}
 		if gw := strings.TrimSpace(cfg.Gateway); gw != "" {
-			_ = uciSet("network.lan.gateway", gw)
+			if err := uciSet("network.lan.gateway", gw); err != nil {
+				return err
+			}
 		} else {
 			uciDel("network.lan.gateway")
 		}
@@ -132,31 +166,51 @@ func ApplyNetworkConfig(cfg NetworkConfig) error {
 
 	uciDel("network.lan.dns")
 	for _, d := range strings.Fields(cfg.DNS) {
-		_ = uciAddList("network.lan.dns", d)
+		if err := uciAddList("network.lan.dns", d); err != nil {
+			return err
+		}
 	}
 
 	// NTP servers
 	if strings.TrimSpace(cfg.NTPServers) != "" {
 		uciDel("system.ntp.server")
 		for _, s := range strings.Fields(cfg.NTPServers) {
-			_ = uciAddList("system.ntp.server", s)
+			if err := uciAddList("system.ntp.server", s); err != nil {
+				return err
+			}
 		}
 	}
 
 	// Wi-Fi toggle (client mode) — stops wpad when disabled to save ~5 MB RAM
 	if cfg.WifiDisabled {
-		_ = uciSet("wireless.radio0.disabled", "1")
-		_ = uciSet("wireless.default_radio0.disabled", "1")
-	} else {
-		_ = uciSet("wireless.radio0.disabled", "0")
-		_ = uciSet("wireless.default_radio0.disabled", "0")
-		_ = uciSet("wireless.default_radio0.mode", "sta")
-		if ssid := strings.TrimSpace(cfg.WifiSSID); ssid != "" {
-			_ = uciSet("wireless.default_radio0.ssid", ssid)
+		if err := uciSet("wireless.radio0.disabled", "1"); err != nil {
+			return err
 		}
-		if key := strings.TrimSpace(cfg.WifiKey); key != "" {
-			_ = uciSet("wireless.default_radio0.encryption", "psk2")
-			_ = uciSet("wireless.default_radio0.key", key)
+		if err := uciSet("wireless.default_radio0.disabled", "1"); err != nil {
+			return err
+		}
+	} else {
+		if err := uciSet("wireless.radio0.disabled", "0"); err != nil {
+			return err
+		}
+		if err := uciSet("wireless.default_radio0.disabled", "0"); err != nil {
+			return err
+		}
+		if err := uciSet("wireless.default_radio0.mode", "sta"); err != nil {
+			return err
+		}
+		if ssid := strings.TrimSpace(cfg.WifiSSID); ssid != "" {
+			if err := uciSet("wireless.default_radio0.ssid", ssid); err != nil {
+				return err
+			}
+		}
+		if cfg.WifiKey != "" {
+			if err := uciSet("wireless.default_radio0.encryption", "psk2"); err != nil {
+				return err
+			}
+			if err := uciSet("wireless.default_radio0.key", cfg.WifiKey); err != nil {
+				return err
+			}
 		}
 	}
 

@@ -115,13 +115,13 @@ func PublishHADiscovery(c *Client, deviceID, swVersion string) {
 		"entity_category": "diagnostic",
 	})
 
-	// --- Device Controls: LEDs & Reboot ---
+	// --- Device Controls: LEDs, Stealth Mode & Reboot ---
 	for _, led := range []struct {
 		id   string
 		name string
 	}{
 		{"pwrled", "Power LED"},
-		{"errled", "Error LED"},
+		{"errled", "Network LED"},
 		{"zigbee", "Zigbee LED"},
 	} {
 		pubCfg("switch", "led_"+led.id, map[string]any{
@@ -134,6 +134,16 @@ func PublishHADiscovery(c *Client, deviceID, swVersion string) {
 			"entity_category": "config",
 		})
 	}
+
+	pubCfg("switch", "stealth_led", map[string]any{
+		"name":            "Stealth LED Mode",
+		"state_topic":     base + "/system",
+		"value_template":  "{{ 'ON' if value_json.stealth_led else 'OFF' }}",
+		"command_topic":   base + "/cmd/led/stealth",
+		"payload_on":      "ON",
+		"payload_off":     "OFF",
+		"entity_category": "config",
+	})
 
 	pubCfg("button", "reboot", map[string]any{
 		"name":            "Reboot Device",

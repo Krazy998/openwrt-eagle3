@@ -34,6 +34,8 @@ func TestAuthForcedPasswordChangeAndLegacyXML(t *testing.T) {
 			RawSummationReceived:  123400,
 			HasDemand:             true,
 			HasSummation:          true,
+			HasDelivered:          true,
+			HasReceived:           true,
 			HasFormatting:         true,
 			LastUpdate:            time.Now(),
 		},
@@ -115,6 +117,16 @@ func TestAuthForcedPasswordChangeAndLegacyXML(t *testing.T) {
 		if rr.Code != http.StatusServiceUnavailable {
 			t.Fatalf("expected 503 for unpopulated %s, got %d: %s", cmd, rr.Code, rr.Body.String())
 		}
+	}
+
+	// 9. Cross-site POST with Sec-Fetch-Site: cross-site is rejected (403)
+	req = httptest.NewRequest(http.MethodPost, "/api/ssh-keys", strings.NewReader(`{"keys":""}`))
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.AddCookie(cookie)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-site POST, got %d", rr.Code)
 	}
 }
 

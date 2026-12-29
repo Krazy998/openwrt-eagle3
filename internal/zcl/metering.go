@@ -43,6 +43,8 @@ type MeterState struct {
 	ReceivedKWh           float64   `json:"received_kwh"`
 	HasDemand             bool      `json:"has_demand"`
 	HasSummation          bool      `json:"has_summation"`
+	HasDelivered          bool      `json:"has_delivered"`
+	HasReceived           bool      `json:"has_received"`
 	HasFormatting         bool      `json:"has_formatting"`
 	LastLQI               byte      `json:"lqi"`
 	LastRSSI              int8      `json:"rssi"`
@@ -209,6 +211,7 @@ func (m *MeterState) ApplyMeterAttrs(attrs []AttrValue, now time.Time) bool {
 					continue
 				}
 				m.RawSummationDelivered = v
+				m.HasDelivered = true
 				m.HasSummation = true
 				updated = true
 			}
@@ -219,6 +222,7 @@ func (m *MeterState) ApplyMeterAttrs(attrs []AttrValue, now time.Time) bool {
 					continue
 				}
 				m.RawSummationReceived = v
+				m.HasReceived = true
 				m.HasSummation = true
 				updated = true
 			}
@@ -232,10 +236,10 @@ func (m *MeterState) ApplyMeterAttrs(attrs []AttrValue, now time.Time) bool {
 	return updated
 }
 
-// ReadyToPublish returns true only once formatting, demand, and summation totals
+// ReadyToPublish returns true only once formatting, demand, and delivered summation
 // have all been received from the meter, preventing false 0 kWh readings after restart.
 func (m *MeterState) ReadyToPublish() bool {
-	return m.HasFormatting && m.HasDemand && m.HasSummation
+	return m.HasFormatting && m.HasDemand && m.HasDelivered
 }
 
 func (m *MeterState) recomputeScaled() {
@@ -251,8 +255,10 @@ func (m *MeterState) recomputeScaled() {
 		// UnitOfMeasure 0x00 = kW -> multiply by 1000 for Watts
 		m.DemandWatts = (int64(m.RawDemand) * mult * 1000) / div
 	}
-	if m.HasSummation {
+	if m.HasDelivered {
 		m.DeliveredKWh = float64(m.RawSummationDelivered) * float64(mult) / float64(div)
+	}
+	if m.HasReceived {
 		m.ReceivedKWh = float64(m.RawSummationReceived) * float64(mult) / float64(div)
 	}
 }

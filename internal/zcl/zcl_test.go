@@ -134,6 +134,15 @@ func TestCBKEInitiatorFlow(t *testing.T) {
 		t.Fatalf("expected ConfirmKeyData request")
 	}
 
+	// Step 3b: Stray frame from wrong sender (0x1234 != 0x0000) must be rejected without clearing handshake
+	strayConf := make([]byte, 3+16)
+	strayConf[0] = 0x09
+	strayConf[1] = 3
+	strayConf[2] = CmdKEConfirm
+	if err := h.HandleIncoming(ctx, 0x1234, 1, strayConf); err == nil {
+		t.Fatal("expected stray sender ConfirmKeyData to be rejected")
+	}
+
 	// Step 4: Meter replies with ConfirmKeyDataResponse containing expected responder SMAC (0x22...)
 	confResp := make([]byte, 3+16)
 	confResp[0] = 0x09
