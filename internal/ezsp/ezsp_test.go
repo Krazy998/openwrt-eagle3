@@ -35,7 +35,7 @@ func TestParseIncomingMessage(t *testing.T) {
 	buf := make([]byte, 0, 32)
 	buf = append(buf, 0x00) // UNICAST
 	buf = append(buf, aps.Marshal()...)
-	buf = append(buf, 255)      // LQI
+	buf = append(buf, 255)       // LQI
 	buf = append(buf, byte(200)) // RSSI (-56)
 	buf = binary.LittleEndian.AppendUint16(buf, 0x0000)
 	buf = append(buf, 0xFF, 0xFF, byte(len(payload)))

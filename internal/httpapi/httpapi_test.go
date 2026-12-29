@@ -32,6 +32,9 @@ func TestAuthForcedPasswordChangeAndLegacyXML(t *testing.T) {
 			ReceivedKWh:           123.4,
 			RawSummationDelivered: 4321500,
 			RawSummationReceived:  123400,
+			HasDemand:             true,
+			HasSummation:          true,
+			HasFormatting:         true,
 			LastUpdate:            time.Now(),
 		},
 	}
@@ -95,8 +98,16 @@ func TestAuthForcedPasswordChangeAndLegacyXML(t *testing.T) {
 	// 7. Legacy /cgi-bin/post_manager works without Admin session for HA backwards compatibility
 	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/cgi-bin/post_manager", strings.NewReader(`<Command><Name>device_query</Name></Command>`)))
-	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "1.250") {
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "1.250") || !strings.Contains(rr.Body.String(), "4321.500") {
 		t.Fatalf("legacy post_manager failed: code=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	// 8. When HasSummation == false, device_query must NOT emit 0.000 kWh summation values
+	emptySrv := NewServer(nil, func() Snapshot { return Snapshot{MeterMAC: "0x1", NCPReady: true} }, nil, nil, nil)
+	rr = httptest.NewRecorder()
+	emptySrv.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/cgi-bin/post_manager", strings.NewReader(`<Command><Name>device_query</Name></Command>`)))
+	if rr.Code != 200 || strings.Contains(rr.Body.String(), "CurrentSummationDelivered") || strings.Contains(rr.Body.String(), "InstantaneousDemand") {
+		t.Fatalf("expected unpopulated meter variables to be omitted, got: %s", rr.Body.String())
 	}
 }
 

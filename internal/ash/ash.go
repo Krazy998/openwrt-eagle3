@@ -108,8 +108,8 @@ func DecodeRawFrame(stuffed []byte) (ctrl byte, payload []byte, err error) {
 type Transport struct {
 	rw io.ReadWriteCloser
 
-	ioMu    sync.Mutex    // serializes all raw wire writes (DATA, ACK, NAK, RST)
-	writeMu sync.Mutex    // serializes in-flight DATA transactions
+	ioMu    sync.Mutex // serializes all raw wire writes (DATA, ACK, NAK, RST)
+	writeMu sync.Mutex // serializes in-flight DATA transactions
 	frmNum  byte
 	ackNum  atomic.Uint32 // next expected RX frame number (0..7)
 

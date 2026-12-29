@@ -160,7 +160,11 @@ func (m *MeterState) ApplyMeterAttrs(attrs []AttrValue, now time.Time) bool {
 		switch a.ID {
 		case AttrMultiplier:
 			if len(a.Raw) == 3 {
-				m.Multiplier = uint32(a.Raw[0]) | uint32(a.Raw[1])<<8 | uint32(a.Raw[2])<<16
+				v := uint32(a.Raw[0]) | uint32(a.Raw[1])<<8 | uint32(a.Raw[2])<<16
+				if v == 0xFFFFFF { // ZCL uint24 invalid/unknown sentinel
+					continue
+				}
+				m.Multiplier = v
 				if m.Multiplier == 0 {
 					m.Multiplier = 1
 				}
@@ -169,7 +173,11 @@ func (m *MeterState) ApplyMeterAttrs(attrs []AttrValue, now time.Time) bool {
 			}
 		case AttrDivisor:
 			if len(a.Raw) == 3 {
-				m.Divisor = uint32(a.Raw[0]) | uint32(a.Raw[1])<<8 | uint32(a.Raw[2])<<16
+				v := uint32(a.Raw[0]) | uint32(a.Raw[1])<<8 | uint32(a.Raw[2])<<16
+				if v == 0xFFFFFF { // ZCL uint24 invalid/unknown sentinel
+					continue
+				}
+				m.Divisor = v
 				if m.Divisor == 0 {
 					m.Divisor = 1
 				}
@@ -187,19 +195,30 @@ func (m *MeterState) ApplyMeterAttrs(attrs []AttrValue, now time.Time) bool {
 				if v&0x00800000 != 0 { // sign-extend 24-bit signed int
 					v |= ^0x00FFFFFF
 				}
+				if v == -8388608 { // 0x800000: ZCL int24 invalid/no-reading sentinel
+					continue
+				}
 				m.RawDemand = v
 				m.HasDemand = true
 				updated = true
 			}
 		case AttrSummationDelivered:
 			if len(a.Raw) == 6 {
-				m.RawSummationDelivered = readUint48LE(a.Raw)
+				v := readUint48LE(a.Raw)
+				if v == 0xFFFFFFFFFFFF { // ZCL uint48 invalid/unknown sentinel
+					continue
+				}
+				m.RawSummationDelivered = v
 				m.HasSummation = true
 				updated = true
 			}
 		case AttrSummationReceived:
 			if len(a.Raw) == 6 {
-				m.RawSummationReceived = readUint48LE(a.Raw)
+				v := readUint48LE(a.Raw)
+				if v == 0xFFFFFFFFFFFF { // ZCL uint48 invalid/unknown sentinel
+					continue
+				}
+				m.RawSummationReceived = v
 				m.HasSummation = true
 				updated = true
 			}
@@ -211,6 +230,12 @@ func (m *MeterState) ApplyMeterAttrs(attrs []AttrValue, now time.Time) bool {
 		m.LastUpdate = now
 	}
 	return updated
+}
+
+// ReadyToPublish returns true only once formatting, demand, and summation totals
+// have all been received from the meter, preventing false 0 kWh readings after restart.
+func (m *MeterState) ReadyToPublish() bool {
+	return m.HasFormatting && m.HasDemand && m.HasSummation
 }
 
 func (m *MeterState) recomputeScaled() {

@@ -36,16 +36,16 @@ type CBKEHandler struct {
 	crypto CBKECrypto
 	send   CBKESender
 
-	mu            sync.Mutex
-	active        bool
-	amInitiator   bool
-	partnerNode   uint16
-	partnerEP     byte
-	partnerCert   [48]byte
-	localPubKey   [22]byte
-	expectedSMAC  [16]byte
-	ourSMAC       [16]byte
-	seq           byte
+	mu           sync.Mutex
+	active       bool
+	amInitiator  bool
+	partnerNode  uint16
+	partnerEP    byte
+	partnerCert  [48]byte
+	localPubKey  [22]byte
+	expectedSMAC [16]byte
+	ourSMAC      [16]byte
+	seq          byte
 }
 
 func NewCBKEHandler(crypto CBKECrypto, send CBKESender) *CBKEHandler {

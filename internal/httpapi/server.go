@@ -20,13 +20,13 @@ var uiHTML []byte
 
 // Snapshot is returned by GET /api/status and used to render legacy XML.
 type Snapshot struct {
-	Version    string         `json:"version"`
-	DeviceMAC  string         `json:"device_mac"`
-	MeterMAC   string         `json:"meter_mac"`
-	EZSPVer    byte           `json:"ezsp_version"`
-	StackVer   string         `json:"stack_version"`
-	Channel    byte           `json:"channel"`
-	PanID      string         `json:"pan_id"`
+	Version       string         `json:"version"`
+	DeviceMAC     string         `json:"device_mac"`
+	MeterMAC      string         `json:"meter_mac"`
+	EZSPVer       byte           `json:"ezsp_version"`
+	StackVer      string         `json:"stack_version"`
+	Channel       byte           `json:"channel"`
+	PanID         string         `json:"pan_id"`
 	NCPReady      bool           `json:"ncp_ready"`
 	NCPError      string         `json:"ncp_error,omitempty"`
 	AutoJoining   bool           `json:"auto_joining"`
@@ -35,8 +35,8 @@ type Snapshot struct {
 	MQTTConnected bool           `json:"mqtt_connected"`
 	MQTTError     string         `json:"mqtt_error,omitempty"`
 	StealthLED    bool           `json:"stealth_led"`
-	Meter      zcl.MeterState `json:"meter"`
-	System     sysmon.Stats   `json:"system"`
+	Meter         zcl.MeterState `json:"meter"`
+	System        sysmon.Stats   `json:"system"`
 }
 
 // LegacyAPIConfig exposes non-secret Legacy XML API auth settings to the UI.
@@ -421,16 +421,18 @@ func (s *Server) handlePostManager(w http.ResponseWriter, r *http.Request) {
 			snap.MeterMAC, zbNow, connStatus)
 
 	case strings.Contains(body, "device_query"):
-		fmt.Fprintf(w, `<Device><DeviceDetails><Name>Electric Meter</Name><HardwareAddress>%s</HardwareAddress><ConnectionStatus>%s</ConnectionStatus></DeviceDetails><Components><Component><Name>Main</Name><Variables>`+
-			`<Variable><Name>zigbee:InstantaneousDemand</Name><Value>%.3f</Value><Units>kW</Units></Variable>`+
-			`<Variable><Name>zigbee:CurrentSummationDelivered</Name><Value>%.3f</Value><Units>kWh</Units></Variable>`+
-			`<Variable><Name>zigbee:CurrentSummationReceived</Name><Value>%.3f</Value><Units>kWh</Units></Variable>`+
-			`</Variables></Component></Components></Device>`,
-			snap.MeterMAC, connStatus,
-			float64(snap.Meter.DemandWatts)/1000.0,
-			snap.Meter.DeliveredKWh,
-			snap.Meter.ReceivedKWh,
-		)
+		var vars strings.Builder
+		if snap.Meter.HasDemand {
+			fmt.Fprintf(&vars, `<Variable><Name>zigbee:InstantaneousDemand</Name><Value>%.3f</Value><Units>kW</Units></Variable>`,
+				float64(snap.Meter.DemandWatts)/1000.0)
+		}
+		if snap.Meter.HasSummation {
+			fmt.Fprintf(&vars, `<Variable><Name>zigbee:CurrentSummationDelivered</Name><Value>%.3f</Value><Units>kWh</Units></Variable>`+
+				`<Variable><Name>zigbee:CurrentSummationReceived</Name><Value>%.3f</Value><Units>kWh</Units></Variable>`,
+				snap.Meter.DeliveredKWh, snap.Meter.ReceivedKWh)
+		}
+		fmt.Fprintf(w, `<Device><DeviceDetails><Name>Electric Meter</Name><HardwareAddress>%s</HardwareAddress><ConnectionStatus>%s</ConnectionStatus></DeviceDetails><Components><Component><Name>Main</Name><Variables>%s</Variables></Component></Components></Device>`,
+			snap.MeterMAC, connStatus, vars.String())
 
 	case strings.Contains(body, "get_instantaneous_demand"):
 		fmt.Fprintf(w, `<InstantaneousDemand><DeviceMacId>%s</DeviceMacId><MeterMacId>%s</MeterMacId><TimeStamp>0x%08x</TimeStamp><Demand>0x%06x</Demand><Multiplier>0x%08x</Multiplier><Divisor>0x%08x</Divisor><DigitsRight>0x03</DigitsRight><DigitsLeft>0x06</DigitsLeft><SuppressLeadingZero>Y</SuppressLeadingZero></InstantaneousDemand>`,

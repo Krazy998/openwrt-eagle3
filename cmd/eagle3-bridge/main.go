@@ -25,7 +25,7 @@ import (
 	"eagle3-bridge/internal/zcl"
 )
 
-const version = "0.6.0"
+const version = "0.6.1"
 
 type Config struct {
 	SerialDevice     string             `json:"serial_device"`
@@ -178,7 +178,7 @@ func main() {
 				mqtt.PublishHADiscovery(c, devID, version)
 				_ = c.Subscribe(mCfg.BaseTopic + "/cmd/#")
 			},
-			func(topic string, payload []byte) {
+			func(topic string, payload []byte, retained bool) {
 				cmd := strings.TrimPrefix(topic, mCfg.BaseTopic+"/cmd/")
 				val := strings.TrimSpace(string(payload))
 				switch {
@@ -193,10 +193,14 @@ func main() {
 						b, _ := json.Marshal(sysStats)
 						stateMu.Unlock()
 						if c := mqttPtr.Load(); c != nil {
-							_ = c.Publish(mCfg.BaseTopic+"/system", b, true)
+							_ = c.Publish(c.BaseTopic()+"/system", b, true)
 						}
 					}
 				case cmd == "reboot" && strings.EqualFold(val, "PRESS"):
+					if retained {
+						log.Printf("mqtt: ignoring retained reboot command to prevent reboot loop")
+						return
+					}
 					log.Printf("mqtt: reboot requested via Home Assistant")
 					go func() {
 						time.Sleep(500 * time.Millisecond)
@@ -403,7 +407,7 @@ func main() {
 				stateMu.Unlock()
 				if mc := mqttPtr.Load(); mc != nil {
 					if b, err := json.Marshal(st); err == nil {
-						_ = mc.Publish(cfg.MQTT.BaseTopic+"/system", b, true)
+						_ = mc.Publish(mc.BaseTopic()+"/system", b, true)
 					}
 				}
 			}
@@ -556,13 +560,15 @@ func runNCPSession(
 			stateMu.Unlock()
 			if updated {
 				sysMon.SyncAutoLEDs(true)
-				if msCopy.HasDemand && msCopy.HasSummation && loggedFirstMeter.CompareAndSwap(false, true) {
-					log.Printf("meter online: demand=%dW delivered=%.3fkWh received=%.3fkWh lqi=%d rssi=%ddBm",
-						msCopy.DemandWatts, msCopy.DeliveredKWh, msCopy.ReceivedKWh, msCopy.LastLQI, msCopy.LastRSSI)
-				}
-				if mc := mqttPtr.Load(); mc != nil {
-					if b, err := json.Marshal(msCopy); err == nil {
-						_ = mc.Publish(cfg.MQTT.BaseTopic+"/meter", b, true)
+				if msCopy.ReadyToPublish() {
+					if loggedFirstMeter.CompareAndSwap(false, true) {
+						log.Printf("meter online: demand=%dW delivered=%.3fkWh received=%.3fkWh lqi=%d rssi=%ddBm",
+							msCopy.DemandWatts, msCopy.DeliveredKWh, msCopy.ReceivedKWh, msCopy.LastLQI, msCopy.LastRSSI)
+					}
+					if mc := mqttPtr.Load(); mc != nil {
+						if b, err := json.Marshal(msCopy); err == nil {
+							_ = mc.Publish(mc.BaseTopic()+"/meter", b, true)
+						}
 					}
 				}
 			}
@@ -644,16 +650,18 @@ func runNCPSession(
 	}
 
 	tryAutoJoin := func() {
-		rawCode := icRaw
-		if len(rawCode) == 0 {
-			stateMu.RLock()
-			saved := *installCode
-			stateMu.RUnlock()
-			if saved != "" {
-				if r, _, err := zcl.ParseInstallCodeHex(saved); err == nil {
-					rawCode = r
-				}
+		// Always prefer the latest user-configured Install Code; fall back to factory NCP token 0x0A
+		var rawCode []byte
+		stateMu.RLock()
+		saved := *installCode
+		stateMu.RUnlock()
+		if saved != "" {
+			if r, _, err := zcl.ParseInstallCodeHex(saved); err == nil {
+				rawCode = r
 			}
+		}
+		if len(rawCode) == 0 {
+			rawCode = icRaw
 		}
 		if len(rawCode) == 0 {
 			log.Printf("auto-join: no Install Code configured (enter 16-char hex in System -> Zigbee Pairing Info)")

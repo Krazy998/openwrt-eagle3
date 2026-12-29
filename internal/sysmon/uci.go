@@ -14,8 +14,8 @@ type NetworkConfig struct {
 	IPAddr       string `json:"ipaddr"`
 	Netmask      string `json:"netmask"`
 	Gateway      string `json:"gateway"`
-	DNS          string `json:"dns"`          // space-separated IPs
-	NTPServers   string `json:"ntp_servers"`  // space-separated hosts/IPs
+	DNS          string `json:"dns"`         // space-separated IPs
+	NTPServers   string `json:"ntp_servers"` // space-separated hosts/IPs
 	WifiDisabled bool   `json:"wifi_disabled"`
 	WifiSSID     string `json:"wifi_ssid"`
 	WifiKey      string `json:"wifi_key,omitempty"` // write-only; never echoed back

@@ -141,6 +141,7 @@ If you want a full stock backup without existing SSH or ever need low-level reco
 1. Open **`https://<your-eagle3-ip>/`** (or `http://<your-eagle3-ip>/`, which automatically redirects to HTTPS; accept the self-signed device certificate). DHCP assigns an IP automatically using the hardware MAC from `factory`.
 2. Sign in with default **`admin` / `eagle3`** — you will be prompted immediately to set a new Admin password (min 8 chars).
 3. Configure your **NTP server**, optional **MQTT/MQTTS broker**, and paste your **SSH public key** under **Security → SSH Public Keys**.
+4. **Recommended — Back up your Install Code:** Enter the 16-character hex **Install Code** from the sticker on the bottom of your EAGLE-3 under **System → Zigbee Pairing Info** and click **Save Install Code**. It will stay backed up on your **Meter** tab alongside your Zigbee MAC and will be used automatically for `NO_NETWORK` pairing if your utility ever replaces your smart meter.
 
 ---
 

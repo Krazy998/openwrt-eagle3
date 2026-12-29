@@ -40,6 +40,32 @@ func TestMeteringDecodeDemandAndSummation(t *testing.T) {
 	if ms.DeliveredKWh < 12345.677 || ms.DeliveredKWh > 12345.679 {
 		t.Fatalf("DeliveredKWh = %.4f, want 12345.678", ms.DeliveredKWh)
 	}
+	if !ms.ReadyToPublish() {
+		t.Fatal("expected ReadyToPublish() == true after formatting+demand+summation")
+	}
+}
+
+func TestInvalidZCLSentinelsAndReadyToPublish(t *testing.T) {
+	var ms MeterState
+	// Formatting only -> must NOT be ReadyToPublish (prevents 0 kWh spike on restart)
+	ms.ApplyMeterAttrs([]AttrValue{
+		{ID: AttrMultiplier, Status: 0, Raw: []byte{0x01, 0x00, 0x00}},
+		{ID: AttrDivisor, Status: 0, Raw: []byte{0xE8, 0x03, 0x00}},
+	}, time.Now())
+	if ms.ReadyToPublish() {
+		t.Fatal("expected ReadyToPublish() == false before demand & summation arrive")
+	}
+
+	// ZCL invalid sentinels: 0x800000 (-8388608 W), 0xFFFFFFFFFFFF summation, 0xFFFFFF divisor
+	updated := ms.ApplyMeterAttrs([]AttrValue{
+		{ID: AttrDivisor, Status: 0, Raw: []byte{0xFF, 0xFF, 0xFF}},
+		{ID: AttrInstantDemand, Status: 0, Raw: []byte{0x00, 0x00, 0x80}},
+		{ID: AttrSummationDelivered, Status: 0, Raw: []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}},
+		{ID: AttrSummationReceived, Status: 0, Raw: []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}},
+	}, time.Now())
+	if updated || ms.HasDemand || ms.HasSummation || ms.DemandWatts != 0 || ms.Divisor != 1000 {
+		t.Fatalf("invalid ZCL sentinels were not ignored: updated=%v state=%+v", updated, ms)
+	}
 }
 
 type mockCrypto struct {

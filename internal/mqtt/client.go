@@ -16,8 +16,8 @@ import (
 
 // Config holds MQTT 3.1.1 connection settings.
 type Config struct {
-	Broker                string `json:"broker"`      // e.g. "192.168.1.10" or "192.168.1.10:8883"
-	UseTLS                bool   `json:"use_tls"`     // true for port 8883
+	Broker                string `json:"broker"`  // e.g. "192.168.1.10" or "192.168.1.10:8883"
+	UseTLS                bool   `json:"use_tls"` // true for port 8883
 	TLSInsecureSkipVerify bool   `json:"tls_insecure_skip_verify"`
 	DisableMeterEntities  bool   `json:"disable_meter_entities"` // hide power/energy MQTT entities when using legacy HA integration
 	Username              string `json:"username"`
@@ -28,7 +28,8 @@ type Config struct {
 }
 
 // MessageHandler is invoked when a subscribed MQTT PUBLISH packet arrives.
-type MessageHandler func(topic string, payload []byte)
+// retained is true when the broker delivered a retained message (PUBLISH flags bit 0).
+type MessageHandler func(topic string, payload []byte, retained bool)
 
 // Client is a minimal, zero-dependency MQTT 3.1.1 client with LWT and auto-reconnect.
 type Client struct {
@@ -41,6 +42,10 @@ type Client struct {
 	connected bool
 	lastErr   string
 	pktID     uint16
+}
+
+func (c *Client) BaseTopic() string {
+	return c.cfg.BaseTopic
 }
 
 func (c *Client) Status() (bool, string) {
@@ -197,7 +202,7 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 					_ = c.writeRaw([]byte{0x40, 0x02, byte(pktID >> 8), byte(pktID)}) // PUBACK
 				}
 				if c.onMessage != nil {
-					c.onMessage(topic, msg)
+					c.onMessage(topic, msg, (flags&0x01) != 0)
 				}
 			}
 		case 0xD0: // PINGRESP

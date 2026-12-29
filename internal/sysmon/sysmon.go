@@ -14,16 +14,16 @@ import (
 
 // Stats holds Linux host diagnostic metrics for Home Assistant.
 type Stats struct {
-	Hostname     string  `json:"hostname"`
-	IPAddress    string  `json:"ip_address"`
-	UptimeSec    uint64  `json:"uptime_sec"`
-	CPUPercent   float64 `json:"cpu_percent"`
-	Load1m       float64 `json:"load_1m"`
-	MemTotalKB   uint64  `json:"mem_total_kb"`
-	MemAvailKB   uint64  `json:"mem_avail_kb"`
-	MemUsedPct   float64 `json:"mem_used_pct"`
-	OverlayFreeB uint64  `json:"overlay_free_bytes"`
-	DataFreeB    uint64  `json:"data_free_bytes"`
+	Hostname     string          `json:"hostname"`
+	IPAddress    string          `json:"ip_address"`
+	UptimeSec    uint64          `json:"uptime_sec"`
+	CPUPercent   float64         `json:"cpu_percent"`
+	Load1m       float64         `json:"load_1m"`
+	MemTotalKB   uint64          `json:"mem_total_kb"`
+	MemAvailKB   uint64          `json:"mem_avail_kb"`
+	MemUsedPct   float64         `json:"mem_used_pct"`
+	OverlayFreeB uint64          `json:"overlay_free_bytes"`
+	DataFreeB    uint64          `json:"data_free_bytes"`
 	LEDs         map[string]bool `json:"leds"`
 }
 

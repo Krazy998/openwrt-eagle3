@@ -14,35 +14,35 @@ import (
 
 // EZSP v8 Frame IDs (Smart Energy metering, CBKE 163k1, NO_NETWORK auto-join, and explicit unpair).
 const (
-	FrameVersion                         uint16 = 0x0000
-	FrameAddEndpoint                     uint16 = 0x0002
-	FrameNop                             uint16 = 0x0005
-	FrameGetMfgToken                     uint16 = 0x000B
-	FrameNetworkInit                     uint16 = 0x0017
-	FrameNetworkState                    uint16 = 0x0018
-	FrameStackStatusHandler              uint16 = 0x0019
-	FrameStartScan                       uint16 = 0x001A // ONLY invoked when NCP is in EMBER_NO_NETWORK
-	FrameNetworkFoundHandler             uint16 = 0x001B
-	FrameScanCompleteHandler             uint16 = 0x001C
-	FrameJoinNetwork                     uint16 = 0x001F // ONLY invoked when NCP is in EMBER_NO_NETWORK
-	FrameLeaveNetwork                    uint16 = 0x0020 // ONLY invoked via explicit user-confirmed unpair
-	FrameFindAndRejoinNetwork            uint16 = 0x0021
-	FrameGetEui64                        uint16 = 0x0026
-	FrameGetNodeID                       uint16 = 0x0027
-	FrameGetNetworkParameters            uint16 = 0x0028
-	FrameSendUnicast                     uint16 = 0x0034
-	FrameMessageSentHandler              uint16 = 0x003F
-	FrameIncomingMessageHandler          uint16 = 0x0045
-	FrameSetConfigurationValue           uint16 = 0x0053
-	FrameSetPolicy                       uint16 = 0x0055
-	FrameSetInitialSecurityState         uint16 = 0x0068 // ONLY invoked when NCP is in EMBER_NO_NETWORK
-	FrameGenerateCbkeKeysHandler         uint16 = 0x009E
-	FrameCalculateSmacs                  uint16 = 0x009F
-	FrameCalculateSmacsHandler           uint16 = 0x00A0
-	FrameClearTempDataMaybeStoreLinkKey  uint16 = 0x00A1
-	FrameGenerateCbkeKeys                uint16 = 0x00A4
-	FrameGetCertificate                  uint16 = 0x00A5
-	FrameClearKeyTable                   uint16 = 0x00B1 // ONLY invoked via explicit user-confirmed unpair
+	FrameVersion                        uint16 = 0x0000
+	FrameAddEndpoint                    uint16 = 0x0002
+	FrameNop                            uint16 = 0x0005
+	FrameGetMfgToken                    uint16 = 0x000B
+	FrameNetworkInit                    uint16 = 0x0017
+	FrameNetworkState                   uint16 = 0x0018
+	FrameStackStatusHandler             uint16 = 0x0019
+	FrameStartScan                      uint16 = 0x001A // ONLY invoked when NCP is in EMBER_NO_NETWORK
+	FrameNetworkFoundHandler            uint16 = 0x001B
+	FrameScanCompleteHandler            uint16 = 0x001C
+	FrameJoinNetwork                    uint16 = 0x001F // ONLY invoked when NCP is in EMBER_NO_NETWORK
+	FrameLeaveNetwork                   uint16 = 0x0020 // ONLY invoked via explicit user-confirmed unpair
+	FrameFindAndRejoinNetwork           uint16 = 0x0021
+	FrameGetEui64                       uint16 = 0x0026
+	FrameGetNodeID                      uint16 = 0x0027
+	FrameGetNetworkParameters           uint16 = 0x0028
+	FrameSendUnicast                    uint16 = 0x0034
+	FrameMessageSentHandler             uint16 = 0x003F
+	FrameIncomingMessageHandler         uint16 = 0x0045
+	FrameSetConfigurationValue          uint16 = 0x0053
+	FrameSetPolicy                      uint16 = 0x0055
+	FrameSetInitialSecurityState        uint16 = 0x0068 // ONLY invoked when NCP is in EMBER_NO_NETWORK
+	FrameGenerateCbkeKeysHandler        uint16 = 0x009E
+	FrameCalculateSmacs                 uint16 = 0x009F
+	FrameCalculateSmacsHandler          uint16 = 0x00A0
+	FrameClearTempDataMaybeStoreLinkKey uint16 = 0x00A1
+	FrameGenerateCbkeKeys               uint16 = 0x00A4
+	FrameGetCertificate                 uint16 = 0x00A5
+	FrameClearKeyTable                  uint16 = 0x00B1 // ONLY invoked via explicit user-confirmed unpair
 )
 
 // EZSP Manufacturing Token IDs (Silicon Labs UG100 EzspMfgTokenId)
@@ -55,22 +55,22 @@ const AllZigbeeChannels uint32 = 0x07FFF800
 
 // EZSP Config IDs
 const (
-	CfgPacketBufferCount              byte = 0x01
-	CfgApsUnicastMessageCount         byte = 0x03
-	CfgAddressTableSize               byte = 0x05
-	CfgStackProfile                   byte = 0x0C
-	CfgSecurityLevel                  byte = 0x0D
-	CfgTrustCenterAddressCacheSize    byte = 0x19
-	CfgKeyTableSize                   byte = 0x1E
-	CfgCertificateTableSize           byte = 0x29
-	CfgApplicationZdoFlags            byte = 0x2A
+	CfgPacketBufferCount           byte = 0x01
+	CfgApsUnicastMessageCount      byte = 0x03
+	CfgAddressTableSize            byte = 0x05
+	CfgStackProfile                byte = 0x0C
+	CfgSecurityLevel               byte = 0x0D
+	CfgTrustCenterAddressCacheSize byte = 0x19
+	CfgKeyTableSize                byte = 0x1E
+	CfgCertificateTableSize        byte = 0x29
+	CfgApplicationZdoFlags         byte = 0x2A
 )
 
 // EZSP Policy IDs & Decisions
 const (
-	PolicyTrustCenter    byte = 0x00
-	PolicyTcKeyRequest   byte = 0x05
-	PolicyAppKeyRequest  byte = 0x06
+	PolicyTrustCenter   byte = 0x00
+	PolicyTcKeyRequest  byte = 0x05
+	PolicyAppKeyRequest byte = 0x06
 
 	DecisionAllowTcKeyRequestsAndSendCurrentKey byte = 0x51
 	DecisionDenyAppKeyRequests                  byte = 0x60
@@ -78,11 +78,11 @@ const (
 
 // EmberStatus codes
 const (
-	StatusSuccess          byte = 0x00
-	StatusNetworkUp        byte = 0x90
-	StatusNetworkDown      byte = 0x91
-	StatusNotJoined        byte = 0x93
-	StatusOperationInProg  byte = 0xAB
+	StatusSuccess         byte = 0x00
+	StatusNetworkUp       byte = 0x90
+	StatusNetworkDown     byte = 0x91
+	StatusNotJoined       byte = 0x93
+	StatusOperationInProg byte = 0xAB
 )
 
 // APSFrame matches EmberApsFrame wire layout (12 bytes LE).
@@ -125,14 +125,14 @@ func UnmarshalAPSFrame(b []byte) (APSFrame, error) {
 
 // IncomingMessage represents an ezspIncomingMessageHandler callback payload.
 type IncomingMessage struct {
-	Type              byte
-	APS               APSFrame
-	LastHopLQI        byte
-	LastHopRSSI       int8
-	Sender            uint16
-	BindingIndex      byte
-	AddressIndex      byte
-	Payload           []byte
+	Type         byte
+	APS          APSFrame
+	LastHopLQI   byte
+	LastHopRSSI  int8
+	Sender       uint16
+	BindingIndex byte
+	AddressIndex byte
+	Payload      []byte
 }
 
 // NetworkParams holds parsed ezspGetNetworkParameters output.
@@ -174,17 +174,17 @@ type Client struct {
 	protoVer byte
 	stackVer uint16
 
-	callMu   sync.Mutex
-	seq      byte
-	respMu   sync.Mutex
-	waitID   uint16
-	waitSeq  byte
-	waitCh   chan []byte
+	callMu  sync.Mutex
+	seq     byte
+	respMu  sync.Mutex
+	waitID  uint16
+	waitSeq byte
+	waitCh  chan []byte
 
-	cbkeKeysCh   chan cbkeKeysResult
-	cbkeSmacsCh  chan cbkeSmacsResult
-	scanFoundCh  chan FoundNetwork
-	scanDoneCh   chan byte
+	cbkeKeysCh  chan cbkeKeysResult
+	cbkeSmacsCh chan cbkeSmacsResult
+	scanFoundCh chan FoundNetwork
+	scanDoneCh  chan byte
 
 	cbMu          sync.RWMutex
 	onIncoming    func(IncomingMessage)
