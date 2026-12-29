@@ -37,9 +37,11 @@ rm -rf "${OWRT_DIR}/files"
 mkdir -p "${OWRT_DIR}/files/usr/bin" \
          "${OWRT_DIR}/files/etc/init.d" \
          "${OWRT_DIR}/files/etc/uci-defaults" \
-         "${OWRT_DIR}/files/etc/dropbear"
+         "${OWRT_DIR}/files/etc/dropbear" \
+         "${OWRT_DIR}/files/lib/upgrade/keep.d"
 chmod 0755 "${OWRT_DIR}/files" "${OWRT_DIR}/files/usr" "${OWRT_DIR}/files/usr/bin" \
-           "${OWRT_DIR}/files/etc" "${OWRT_DIR}/files/etc/init.d" "${OWRT_DIR}/files/etc/uci-defaults"
+           "${OWRT_DIR}/files/etc" "${OWRT_DIR}/files/etc/init.d" "${OWRT_DIR}/files/etc/uci-defaults" \
+           "${OWRT_DIR}/files/lib" "${OWRT_DIR}/files/lib/upgrade" "${OWRT_DIR}/files/lib/upgrade/keep.d"
 chmod 0700 "${OWRT_DIR}/files/etc/dropbear"
 
 cp "${REPO_ROOT}/build/eagle3-bridge" "${OWRT_DIR}/files/usr/bin/eagle3-bridge"
@@ -53,6 +55,9 @@ chmod 0755 "${OWRT_DIR}/files/etc/uci-defaults/99-eagle3-defaults"
 
 cp "${TARGET_SRC}/files/etc/eagle3-bridge.json" "${OWRT_DIR}/files/etc/eagle3-bridge.json"
 chmod 0600 "${OWRT_DIR}/files/etc/eagle3-bridge.json"
+
+cp "${TARGET_SRC}/files/lib/upgrade/keep.d/eagle3-bridge" "${OWRT_DIR}/files/lib/upgrade/keep.d/eagle3-bridge"
+chmod 0644 "${OWRT_DIR}/files/lib/upgrade/keep.d/eagle3-bridge"
 
 if [[ "${INCLUDE_LOCAL_SSH_KEYS:-0}" == "1" && -f "${REPO_ROOT}/backups/latest/config/authorized_keys" ]]; then
     cp "${REPO_ROOT}/backups/latest/config/authorized_keys" "${OWRT_DIR}/files/etc/dropbear/authorized_keys"

@@ -141,6 +141,48 @@ If you want a full stock backup without existing SSH or ever need low-level reco
 
 ---
 
+## Upgrading Over SSH
+
+Once your EAGLE-3 is running this clean OpenWrt OS (with your SSH public key added under **Security → SSH Public Keys**), you can upgrade to newer releases directly over SSH.
+
+> [!NOTE]
+> Both upgrade methods below only update the Linux OS / `eagle3-bridge` daemon on SPI NOR flash — they **never touch the Ember Zigbee NCP radio**, so your utility smart meter pairing is preserved.
+
+### Full Firmware Upgrade (`sysupgrade`)
+Use this when upgrading to a new `.bin` release (OpenWrt kernel/OS updates + new `eagle3-bridge`):
+
+1. **Copy the new firmware image to `/tmp` on the EAGLE-3** (use `scp -O` for OpenWrt's minimal Dropbear SSH server):
+   ```bash
+   scp -O openwrt-25.12.7-ramips-mt76x8-rainforest_eagle-3-squashfs-sysupgrade.bin root@<your-eagle3-ip>:/tmp/fw.bin
+   ```
+2. **SSH in, verify the SHA-256 checksum against the release `.sha256` file, and run `sysupgrade`:**
+   ```bash
+   ssh root@<your-eagle3-ip>
+   sha256sum /tmp/fw.bin
+   grep -qxF '/etc/eagle3-bridge.json' /etc/sysupgrade.conf || echo '/etc/eagle3-bridge.json' >> /etc/sysupgrade.conf
+   sysupgrade -v /tmp/fw.bin
+   ```
+   - Adding `/etc/eagle3-bridge.json` to `/etc/sysupgrade.conf` ensures your Web Console password, MQTT config, and LED preferences are preserved alongside your SSH keys (`/etc/dropbear/authorized_keys`).
+   - Your SSH session will disconnect as the device flashes `mtd3` and reboots (~60–90 seconds). Do not unplug power during flashing.
+   - To perform a clean OS settings reset instead (resets Web Console login to `admin` / `eagle3`, DHCP, etc. — still preserves Zigbee meter pairing), pass `-n`:
+     ```bash
+     sysupgrade -n -v /tmp/fw.bin
+     ```
+
+### Updating `eagle3-bridge` Only (No Full Reflash)
+If you built a newer `eagle3-bridge` binary and do not need an OpenWrt OS/kernel update, you can swap the daemon in place without rebooting:
+
+```bash
+scp -O build/eagle3-bridge root@<your-eagle3-ip>:/tmp/eagle3-bridge.new
+ssh root@<your-eagle3-ip> "/etc/init.d/eagle3-bridge stop && mv /tmp/eagle3-bridge.new /usr/bin/eagle3-bridge && chmod 755 /usr/bin/eagle3-bridge && /etc/init.d/eagle3-bridge start"
+```
+Check that the daemon started and resumed meter polling:
+```bash
+ssh root@<your-eagle3-ip> "logread | tail -n 20"
+```
+
+---
+
 ## Documentation
 
 - [docs/hardware-layout.md](docs/hardware-layout.md) — Hardware specs, 64 MiB SPI NOR MTD map, U-Boot recovery, UARTs, and Zigbee power/reset GPIOs.

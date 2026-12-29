@@ -5,6 +5,13 @@ chmod 755 /etc
 chmod 700 /etc/dropbear
 [ -f /etc/dropbear/authorized_keys ] && chmod 600 /etc/dropbear/authorized_keys
 
+/etc/init.d/eagle3-bridge enable
+
+# Skip overwriting user network/Wi-Fi/NTP/SSH settings on sysupgrade
+if [ -f /etc/eagle3-defaults-applied ]; then
+	exit 0
+fi
+
 uci -q batch <<'EOF'
 set system.@system[0].hostname='eagle3'
 set system.@system[0].zonename='UTC'
@@ -28,5 +35,5 @@ EOF
 uci commit
 
 /etc/init.d/wpad disable
-/etc/init.d/eagle3-bridge enable
+touch /etc/eagle3-defaults-applied
 exit 0
